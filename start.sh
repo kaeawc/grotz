@@ -44,12 +44,15 @@ until [[ $(redis ping 2>&1) == PONG ]]; do
   sleep 0.05
 done
 
+# How to end Buildfarm. A worker that is told to stop while it starts waits for ever. Until it has taken
+# a call there is nothing to finish, so kill it.
+end_buildfarm=KILL
 # Ends everything and saves what keeps the cache. Any step that fails leaves out the marker.
 save() {
   pkill -U keycheck || true
   # The server, the worker and, because it would wait for them, its running actions: the sandbox
   # keeps the worker as its real user.
-  while pkill -U buildfarm; do sleep 0.5; done
+  while pkill -"$end_buildfarm" -U buildfarm; do sleep 0.5; done
   # Keep only results. What was queued or running belongs to builds that are gone, and the worker
   # lists its files again when it starts.
   redis --scan | { grep -v '^ActionCache:' || true; } | xargs -r -d '\n' redis-cli -h 127.0.0.1 unlink | tail -1
@@ -71,8 +74,6 @@ stop() {
     kill -KILL "$saver" || true
     echo "start: still running after $stop_limit s:"
     ps -o user,etimes,stat,args -U redis,buildfarm,keycheck | cut -c1-150 || true
-    pkill -QUIT -U buildfarm java || true # TEMPORARY: thread dumps
-    sleep 2
     pkill -KILL -U redis,buildfarm,keycheck || true
   elif wait "$saver"; then
     echo "start: stopped, cache kept"
@@ -113,6 +114,7 @@ until ready; do
   done
   sleep 0.1
 done
+end_buildfarm=TERM
 setpriv --reuid keycheck --regid keycheck --clear-groups --bounding-set=-all --no-new-privs proxy serve &
 proxy_pid=$!
 echo "start: ready after $SECONDS s"

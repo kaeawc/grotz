@@ -21,7 +21,6 @@ printf 'common --remote_header=x-grotz-key=%s\n' "$GROTZ_KEY" > "$rc"
 
 fail() {
   docker logs --timestamps "$name" 2>&1 | grep -A 12 ' start: ' >&2 || true
-  docker logs "$name" > "${RUNNER_TEMP:-/tmp}/stops.log" 2>&1 || true # TEMPORARY
   echo "FAILED: $*" >&2
   exit 1
 }

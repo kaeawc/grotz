@@ -63,5 +63,3 @@ jobs:
         timeout-minutes: 10
       - if: always()
         run: docker logs --tail 200 grotz
-      - if: failure() # TEMPORARY
-        run: cat "$RUNNER_TEMP/stops.log"
