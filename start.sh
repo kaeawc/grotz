@@ -18,13 +18,20 @@ redis() { timeout 60 redis-cli -h 127.0.0.1 "$@"; }
 #   check it when it starts, so it would give the file to an action as if it were whole.
 # - Another image can have another compiler in /usr/bin. Actions don't name it as an input, so old
 #   results would pass for new ones.
-trap 'exit 0' TERM INT # until the marker goes, there is nothing to save
+# - If a start failed, the cache may be why, and the next start would fail too.
+# So the marker goes before anything uses the cache, and only an orderly stop puts it back.
+trap 'exit 0' TERM INT
 image=$(cat /etc/image-id)
-if [[ ! -f /data/clean || $(cat /data/clean) != "$image" ]]; then
+mark_clean() { echo "$image" > /data/clean && sync -f /data; }
+whole=
+if [[ -f /data/clean && $(cat /data/clean) == "$image" ]]; then
+  whole=yes
+  trap 'mark_clean || true; exit 0' TERM INT # until Buildfarm runs, nothing changes the cache
+fi
+rm -f /data/clean
+sync -f /data
+if [[ -z $whole ]]; then
   echo "start: no orderly stop by this image before this, so the cache starts empty"
-  # First the marker, or a half-deleted cache could pass for a whole one.
-  rm -f /data/clean
-  sync -f /data
   rm -rf /data/redis /data/worker
 fi
 # What interrupted actions left.
@@ -40,7 +47,10 @@ redis_pid=$!
 start_limit=300
 stop_limit=100 # less than kill_timeout in fly.toml
 until [[ $(redis ping 2>&1) == PONG ]]; do
-  [[ -d /proc/$redis_pid && $SECONDS -lt $start_limit ]]
+  if [[ ! -d /proc/$redis_pid || $SECONDS -ge $start_limit ]]; then
+    echo "start: Redis doesn't answer, so the next start is empty"
+    exit 1
+  fi
   sleep 0.05
 done
 
@@ -60,7 +70,7 @@ save() {
   # this save worked.
   rm -f /data/redis/dump.rdb
   redis shutdown save
-  [[ -f /data/redis/dump.rdb ]] && sync -f /data && echo "$image" > /data/clean && sync -f /data
+  [[ -f /data/redis/dump.rdb ]] && sync -f /data && mark_clean
 }
 # stop STATUS: ends with STATUS even if saving fails, because a failure would start the machine again.
 stop() {
@@ -83,8 +93,6 @@ stop() {
   exit "$1"
 }
 trap 'stop 0' TERM INT
-rm -f /data/clean
-sync -f /data
 
 java=(java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:+ExitOnOutOfMemoryError)
 run buildfarm --bounding-set=-all --no-new-privs "${java[@]}" -Xmx768m \
@@ -110,7 +118,10 @@ ready() {
 }
 until ready; do
   for pid in "$redis_pid" "$server_pid" "$worker_pid"; do
-    [[ -d /proc/$pid && $SECONDS -lt $start_limit ]] || stop 1
+    if [[ ! -d /proc/$pid || $SECONDS -ge $start_limit ]]; then
+      echo "start: not ready after $SECONDS s, so the next start is empty"
+      exit 1 # not `stop`, which would keep the cache
+    fi
   done
   sleep 0.1
 done

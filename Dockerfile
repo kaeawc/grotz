@@ -30,8 +30,10 @@ COPY --from=tools /out/proxy /usr/local/bin/proxy
 COPY --from=tools --chown=root:buildfarm --chmod=4750 /out/sandbox /usr/local/bin/sandbox
 COPY buildfarm.yml /etc/buildfarm.yml
 COPY --chmod=755 start.sh /usr/local/bin/start
-# Names the installed packages and Buildfarm; start.sh empties the cache when it changes.
-RUN sha256sum /var/lib/dpkg/status /app/build_buildfarm/*worker_deploy.jar | sha256sum > /etc/image-id
+# Names all that can change a result: the installed packages, Buildfarm, its settings and the sandbox.
+# start.sh empties the cache when it changes.
+RUN sha256sum /var/lib/dpkg/status /app/build_buildfarm/*worker_deploy.jar /opt/buildfarm-server.jar \
+  /etc/buildfarm.yml /usr/local/bin/sandbox > /etc/image-id
 ENV IDLE_MINUTES=10
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/proxy", "listen", "/usr/local/bin/start"]

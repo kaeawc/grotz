@@ -54,6 +54,15 @@ genrule(
     tags = ["manual"],
 )
 
+# The sandbox deletes TEST_TMPDIR as root. The worker has made it, and the action puts a link in its
+# place that leads to the directory that holds the cache.
+tree(
+    name = "tmpdir_out",
+    cmd = "rm -r $OLDPWD/x && ln -s ../../.. $OLDPWD/x",
+    env = {"TEST_TMPDIR": "x/cache/not_there/file"},
+    tags = ["manual"],
+)
+
 # And the worker would never be done with these.
 tree(
     name = "link_out",

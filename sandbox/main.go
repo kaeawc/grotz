@@ -151,18 +151,27 @@ func lend(root *os.Root, dir string) error {
 // wait or try the action again for ever, so what the worker couldn't take is refused: removed, named
 // on stderr, and the action fails.
 func takeBack(root *os.Root, dir, cwd string) (refused bool, err error) {
+	// Delete only through this one: a link that the action made can't lead out of it, to the cache
+	// or to other actions.
+	own, err := root.OpenRoot(below(dir))
+	if err != nil {
+		return false, err
+	}
+	defer own.Close()
+	inOwn := func(path string) string { return strings.TrimPrefix(path, dir+"/") }
 	// A test's temporary directory is never an output. Sockets and links are fine there.
 	if scratch := os.Getenv("TEST_TMPDIR"); scratch != "" {
 		if scratch = filepath.Join(cwd, scratch); scratch != dir && within(dir, scratch) {
-			if err := root.RemoveAll(below(scratch)); err != nil {
-				return false, err
+			if err := own.RemoveAll(inOwn(scratch)); err != nil {
+				refused = true // and go on: the worker needs the rest back
+				log.Printf("the action fails because of TEST_TMPDIR: %v", err)
 			}
 		}
 	}
 	refuse := func(path, why string) error {
 		refused = true
-		log.Printf("the action fails because of %s: %s", strings.TrimPrefix(path, dir+"/"), why)
-		return root.Remove(below(path))
+		log.Printf("the action fails because of %s: %s", inOwn(path), why)
+		return own.Remove(inOwn(path))
 	}
 	links := map[string]bool{}
 	err = eachOwnedBy(action, root, below(dir), func(parent *os.Root, name string, info fs.FileInfo) error {
