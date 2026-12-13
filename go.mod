@@ -1,3 +1,3 @@
-module github.com/kaeawc/grotz
+module github.com/tinkworks/grotz
 
 go 1.27
