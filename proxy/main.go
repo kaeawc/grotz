@@ -3,6 +3,7 @@
 //
 //	proxy listen COMMAND...   open the public port, then run COMMAND cut off from the network
 //	proxy serve               check keys and forward calls; exits with 0 when nobody is building
+//	proxy history             send records of calls from standard input to DATABASE_URL (history.go)
 package main
 
 import (
@@ -16,6 +17,8 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/exec"
+	"os/signal"
 	"runtime"
 	"strconv"
 	"strings"
@@ -41,8 +44,10 @@ func main() {
 		err = listen(os.Args[2:])
 	case len(os.Args) == 2 && os.Args[1] == "serve":
 		err = serve()
+	case len(os.Args) == 2 && os.Args[1] == "history":
+		err = history()
 	default:
-		err = errors.New("usage: proxy listen COMMAND... | proxy serve")
+		err = errors.New("usage: proxy listen COMMAND... | proxy serve | proxy history")
 	}
 	if err != nil {
 		log.Fatal(err)
@@ -75,6 +80,11 @@ func listen(command []string) error {
 	if err != nil {
 		return err
 	}
+	// Before the port loses close-on-exec below, so that the history doesn't get it too.
+	environment := os.Environ()
+	if os.Getenv("DATABASE_URL") != "" {
+		environment = startHistory(environment)
+	}
 	fd := file.Fd()
 	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, fd, syscall.F_SETFD, 0); errno != 0 {
 		return os.NewSyscallError("fcntl", errno) // it must survive the exec below
@@ -87,8 +97,56 @@ func listen(command []string) error {
 	if err := netns.LoopbackUp(); err != nil {
 		return err
 	}
-	environment := append(os.Environ(), "LISTENER_FD="+strconv.Itoa(int(fd)))
+	environment = append(environment, "LISTENER_FD="+strconv.Itoa(int(fd)))
 	return os.NewSyscallError("exec", syscall.Exec(command[0], command, environment))
+}
+
+// startHistory starts `proxy history` here, where Neon can be reached, as its own user and with nothing of
+// this environment but the database's address. It returns the command's environment: without that
+// address, and with the pipe's other end as HISTORY_FD and the child as HISTORY_PID. If it can't
+// start, there is no history, and builds go on.
+func startHistory(environment []string) []string {
+	var kept, child []string
+	for _, v := range environment {
+		name, _, _ := strings.Cut(v, "=")
+		switch name {
+		case "DATABASE_URL":
+			child = append(child, v)
+			continue
+		case "PATH", "SSL_CERT_FILE", "SSL_CERT_DIR":
+			child = append(child, v)
+		}
+		kept = append(kept, v)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		log.Printf("history: %v", err)
+		return kept
+	}
+	read, write, err := os.Pipe()
+	if err != nil {
+		log.Printf("history: %v", err)
+		return kept
+	}
+	defer read.Close()
+	cmd := exec.Command(self, "history")
+	cmd.Env = child
+	cmd.Stdin = read
+	cmd.Stdout = os.Stderr
+	cmd.Stderr = os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 2005, Gid: 2005, Groups: []uint32{}}}
+	if err := cmd.Start(); err != nil {
+		log.Printf("history: %v", err)
+		write.Close()
+		return kept
+	}
+	wfd := write.Fd()
+	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, wfd, syscall.F_SETFD, 0); errno != 0 {
+		log.Printf("history: %v", os.NewSyscallError("fcntl", errno))
+		write.Close() // it reads the end and stops
+		return kept
+	}
+	return append(kept, "HISTORY_FD="+strconv.Itoa(int(wfd)), "HISTORY_PID="+strconv.Itoa(cmd.Process.Pid))
 }
 
 func serve() error {
@@ -108,6 +166,22 @@ func serve() error {
 	listener, err := net.FileListener(os.NewFile(uintptr(fd), "listener"))
 	if err != nil {
 		return err
+	}
+	// Without HISTORY_FD (no DATABASE_URL), calls go straight through, unrecorded.
+	var rec *recorder
+	if v := os.Getenv("HISTORY_FD"); v != "" {
+		if hfd, err := strconv.Atoi(v); err == nil {
+			rec = newRecorder(os.NewFile(uintptr(hfd), "history"))
+			defer rec.close()
+			// start.sh ends this with TERM before the history: write out what is waiting first.
+			terminated := make(chan os.Signal, 1)
+			signal.Notify(terminated, syscall.SIGTERM)
+			go func() {
+				<-terminated
+				rec.close()
+				os.Exit(0)
+			}()
+		}
 	}
 
 	cleartextHTTP2 := new(http.Protocols)
@@ -147,6 +221,10 @@ func serve() error {
 			lastUsed.Store(time.Now().UnixNano())
 			active.Add(-1)
 		}()
+		if rec != nil {
+			rec.serve(forward, w, r)
+			return
+		}
 		forward.ServeHTTP(w, r)
 	}
 
