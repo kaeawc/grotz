@@ -1,0 +1,31 @@
+name: deploy
+
+# By hand only. Needs two secrets: FLY_API_TOKEN, and FLY_APP, the app's name. The name is a secret
+# so that this public log doesn't show the address.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
+        with:
+          version: 0.5.33
+      # --local-only builds here, not on a builder machine in the Fly account. --ha=false: one
+      # machine, not two.
+      - run: flyctl deploy --local-only --ha=false
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FLY_APP: ${{ secrets.FLY_APP }}

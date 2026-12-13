@@ -1,0 +1,55 @@
+# Buildfarm 2.18.1, server and worker. What isn't here keeps its default:
+# https://github.com/buildfarm/buildfarm/blob/2.18.1/_site/docs/configuration/configuration.md
+prometheusPort: 0
+# Seconds, for actions without a limit of their own and for all. sandbox/main.go has them too.
+defaultActionTimeout: 600
+maximumActionTimeout: 3600
+server:
+  name: shard
+  publicName: 127.0.0.1:8980
+  bindAddress: 127.0.0.1
+  port: 8980
+  # A cached result whose files are gone is a miss, not an answer.
+  ensureOutputsPresent: true
+  # A long compile says nothing until it ends. This keeps its call from looking dead to Fly's proxy
+  # (idle_timeout in fly.toml).
+  executeKeepaliveAfterSeconds: 20
+backplane:
+  redisUri: redis://127.0.0.1:6379
+  queues:
+    - name: cpu
+      allowUnmatched: true
+      properties:
+        - name: min-cores
+          value: "*"
+        - name: max-cores
+          value: "*"
+worker:
+  publicName: 127.0.0.1:8981
+  port: 8981
+  root: /data/worker
+  # Actions at once: 0 is one for each core. By default only a fifth as many prepare their inputs,
+  # and one uploads.
+  executeStageWidth: 0
+  inputFetchStageWidth: 4
+  reportResultStageWidth: 4
+  # Accept platform properties meant for other services, such as container-image.
+  dequeueMatchSettings:
+    allowUnmatched: true
+  storages:
+    - type: FILESYSTEM
+      path: cache
+      # Of the volume. The rest is for running actions and their outputs.
+      maxSizePercent: 70
+  # Every action runs through the sandbox: the policy without a name always applies, and
+  # `prioritized` puts it before wrappers a client can ask for.
+  executionPolicies:
+    - name: ""
+      prioritized: true
+      executionWrapper:
+        path: /usr/local/bin/sandbox
+  sandboxSettings:
+    alwaysUseCgroups: false
+  # These two would run actions without it.
+  allowBringYourOwnContainer: false
+  persistentWorkerActionMnemonicAllowlist: []

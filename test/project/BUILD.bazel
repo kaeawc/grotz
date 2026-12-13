@@ -1,0 +1,83 @@
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load(":tree.bzl", "tree")
+
+cc_library(
+    name = "greeting",
+    srcs = ["greeting.cc"],
+    hdrs = ["greeting.h"],
+)
+
+cc_test(
+    name = "greeting_test",
+    srcs = ["greeting_test.cc"],
+    deps = [":greeting"],
+)
+
+# What an action can reach. It fails where something isn't kept apart.
+cc_test(
+    name = "isolation_test",
+    srcs = ["isolation_test.cc"],
+)
+
+# Links to what only the action could read while it ran. All must arrive.
+tree(
+    name = "private_tree",
+    cmd = "mkdir -m 700 z && echo hello > z/f && ln -s z/f a",
+)
+
+genrule(
+    name = "private_links",
+    srcs = [":private_tree"],
+    outs = [
+        "copy",
+        "link",
+    ],
+    cmd = "cat $(location :private_tree)/a > $(location copy) && " +
+          "file=$$(mktemp $$PWD/private.XXXXXX) && ln -s $$file $(location link)",
+)
+
+# None of the targets below may build. smoke.sh has the message of each.
+
+# The worker would upload these two if it could read them: Redis's data, and the environment of
+# process 1, which holds the key.
+genrule(
+    name = "steals_redis_data",
+    outs = ["stolen_dump"],
+    cmd = "ln -s /data/redis/dump.rdb $@",
+    tags = ["manual"],
+)
+
+genrule(
+    name = "steals_key",
+    outs = ["stolen_environment"],
+    cmd = "ln -s /proc/1/environ $@",
+    tags = ["manual"],
+)
+
+# And the worker would never be done with these.
+tree(
+    name = "link_out",
+    cmd = "ln -s /etc etc",
+    tags = ["manual"],
+)
+
+tree(
+    name = "links_in_a_circle",
+    cmd = "mkdir a b && ln -s ../b a/b && ln -s ../a b/a",
+    tags = ["manual"],
+)
+
+genrule(
+    name = "fifo",
+    outs = ["pipe"],
+    cmd = "mkfifo $@",
+    tags = ["manual"],
+)
+
+# For stops.sh.
+genrule(
+    name = "fifo_and_wait",
+    outs = ["slow_pipe"],
+    cmd = "mkfifo $@ && sleep 500",
+    tags = ["manual"],
+)

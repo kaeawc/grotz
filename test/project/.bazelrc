@@ -1,0 +1,15 @@
+build --incompatible_strict_action_env
+build --lockfile_mode=off
+# No falling back to this machine: an action that can't run remotely fails.
+build --spawn_strategy=remote
+build --remote_local_fallback=false
+build --remote_download_minimal
+test --test_output=errors
+
+build:amd64 --platforms=@toolchains_buildbuddy//platforms:linux_x86_64
+build:amd64 --extra_execution_platforms=@toolchains_buildbuddy//platforms:linux_x86_64
+build:amd64 --extra_toolchains=@toolchains_buildbuddy//toolchains/cc:ubuntu_gcc_x86_64
+
+build:arm64 --platforms=@toolchains_buildbuddy//platforms:linux_arm64
+build:arm64 --extra_execution_platforms=@toolchains_buildbuddy//platforms:linux_arm64
+build:arm64 --extra_toolchains=@toolchains_buildbuddy//toolchains/cc:ubuntu_gcc_arm64

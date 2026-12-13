@@ -1,0 +1,122 @@
+#!/bin/bash
+# Runs Redis, Buildfarm and the proxy, each as its own user, and stops them in an order that keeps
+# the cache. `proxy listen` starts this in a network namespace that nothing outside can reach.
+set -euo pipefail
+
+# run USER COMMAND...: with an empty environment (this one holds the key) and without the open port.
+run() {
+  local user=$1
+  shift
+  exec {LISTENER_FD}>&-
+  exec env -i PATH="$PATH" LANG=C.UTF-8 setpriv --reuid "$user" --regid "$user" --clear-groups "$@"
+}
+redis() { timeout 60 redis-cli -h 127.0.0.1 "$@"; }
+
+# /data/clean is there only after an orderly stop, and names the image that wrote the cache.
+# Without it, start empty:
+# - After a crash of the machine, a file may be cut short. Buildfarm doesn't flush what it stores or
+#   check it when it starts, so it would give the file to an action as if it were whole.
+# - Another image can have another compiler in /usr/bin. Actions don't name it as an input, so old
+#   results would pass for new ones.
+trap 'exit 0' TERM INT # until the marker goes, there is nothing to save
+image=$(cat /etc/image-id)
+if [[ ! -f /data/clean || $(cat /data/clean) != "$image" ]]; then
+  echo "start: no orderly stop by this image before this, so the cache starts empty"
+  # First the marker, or a half-deleted cache could pass for a whole one.
+  rm -f /data/clean
+  sync -f /data
+  rm -rf /data/redis /data/worker
+fi
+# What interrupted actions left.
+rm -rf /data/worker/shard
+install -d -o redis -g redis -m 700 /data/redis
+install -d -o buildfarm -g buildfarm -m 755 /data/worker
+
+# Redis saves once, on an orderly stop (below). Losing an entry is a miss.
+run redis --bounding-set=-all --no-new-privs redis-server --bind 127.0.0.1 --dir /data/redis \
+  --save '' --appendonly no --maxmemory 512mb --maxmemory-policy volatile-lru &
+redis_pid=$!
+# Seconds. Whatever hangs, the machine must not stay awake for it.
+start_limit=300
+stop_limit=100 # less than kill_timeout in fly.toml
+until [[ $(redis ping 2>&1) == PONG ]]; do
+  [[ -d /proc/$redis_pid && $SECONDS -lt $start_limit ]]
+  sleep 0.05
+done
+
+# Ends everything and saves what keeps the cache. Any step that fails leaves out the marker.
+save() {
+  pkill -U keycheck || true
+  # The server, the worker and, because it would wait for them, its running actions: the sandbox
+  # keeps the worker as its real user.
+  while pkill -U buildfarm; do sleep 0.5; done
+  # Keep only results. What was queued or running belongs to builds that are gone, and the worker
+  # lists its files again when it starts.
+  redis --scan | { grep -v '^ActionCache:' || true; } | xargs -r -d '\n' redis-cli -h 127.0.0.1 unlink | tail -1
+  # Redis gives the dump its name when it is whole, so without the old one, its being there says that
+  # this save worked.
+  rm -f /data/redis/dump.rdb
+  redis shutdown save
+  [[ -f /data/redis/dump.rdb ]] && sync -f /data && echo "$image" > /data/clean && sync -f /data
+}
+# stop STATUS: ends with STATUS even if saving fails, because a failure would start the machine again.
+stop() {
+  trap '' TERM INT
+  echo "start: stopping"
+  save &
+  local saver=$! limit=$((SECONDS + stop_limit))
+  while [[ -d /proc/$saver && $SECONDS -lt $limit ]]; do sleep 0.1; done
+  if [[ -d /proc/$saver ]]; then
+    # The saver first, so that it can't go on and call the cache clean.
+    kill -KILL "$saver" || true
+    pkill -KILL -U redis,buildfarm,keycheck || true
+  elif wait "$saver"; then
+    echo "start: stopped, cache kept"
+    exit "$1"
+  fi
+  echo "start: stopped, but the cache could not be saved, so the next start is empty"
+  exit "$1"
+}
+trap 'stop 0' TERM INT
+rm -f /data/clean
+sync -f /data
+
+java=(java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:+ExitOnOutOfMemoryError)
+run buildfarm --bounding-set=-all --no-new-privs "${java[@]}" -Xmx768m \
+  -jar /opt/buildfarm-server.jar /etc/buildfarm.yml &
+server_pid=$!
+# No --no-new-privs: the worker starts the sandbox, which is setuid root.
+run buildfarm "${java[@]}" -Xmx1g \
+  -jar /app/build_buildfarm/buildfarm-shard-worker_deploy.jar /etc/buildfarm.yml \
+  --prometheus_port=9090 &
+worker_pid=$!
+
+# Take calls only when the worker has listed its files. Until then they wait on the open port. The
+# worker opens its metrics port when it is done. It registered as read-only before that and would
+# correct it 10 s later, at every wake-up, so correct it here: read_only is field 5 of the
+# registration (a protocol buffer), and the last value of a field counts.
+ready() {
+  local registration
+  (: < /dev/tcp/127.0.0.1/8980 && : < /dev/tcp/127.0.0.1/9090) 2> /dev/null || return
+  registration=$(redis hget Workers_storage 127.0.0.1:8981)
+  [[ -n $registration ]] || return
+  redis hset Workers_storage 127.0.0.1:8981 \
+    "$({ base64 -d <<< "$registration" && printf '\050\000'; } | base64 -w0)" > /dev/null
+}
+until ready; do
+  for pid in "$redis_pid" "$server_pid" "$worker_pid"; do
+    [[ -d /proc/$pid && $SECONDS -lt $start_limit ]] || stop 1
+  done
+  sleep 0.1
+done
+setpriv --reuid keycheck --regid keycheck --clear-groups --bounding-set=-all --no-new-privs proxy serve &
+proxy_pid=$!
+echo "start: ready after $SECONDS s"
+
+# The proxy ends with 0 when nobody has called for a while; then the machine stops until the next
+# call. Anything else that ends is a failure, and Fly starts the machine again.
+if wait -n -p ended && [[ $ended == "$proxy_pid" ]]; then
+  stop 0
+fi
+echo "start: something ended that shouldn't have"
+stop 1

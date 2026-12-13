@@ -1,0 +1,65 @@
+# One machine that sleeps when nobody builds. The app's name isn't here: it is half of the address,
+# and whoever knows the address can wake the machine. Pass it as --app.
+primary_region = "iad"
+kill_signal = "SIGTERM"
+# Stopping saves the cache's index, and start.sh gives up after 100 s. A machine cut off before that
+# starts with an empty cache.
+kill_timeout = 120
+
+[env]
+# The machine stops itself after this long without a call that has the key (proxy/main.go). Fly's
+# own auto stop samples the load now and then, so it could stop the machine between two calls of a
+# build, and it counts strangers' calls.
+IDLE_MINUTES = "10"
+
+[[vm]]
+size = "performance-4x"
+memory = "8gb"
+
+[mounts]
+source = "data"
+destination = "/data"
+initial_size = "20gb"
+# Everything on it can be built again.
+scheduled_snapshots = false
+
+[deploy]
+# The other strategies need a second machine, and the volume belongs to one.
+strategy = "rolling"
+
+# Only a failure starts the machine again by itself; going to sleep is exit code 0.
+[[restart]]
+policy = "on-failure"
+retries = 3
+
+[http_service]
+internal_port = 8080
+force_https = true
+auto_stop_machines = "off"
+auto_start_machines = true
+min_machines_running = 0
+
+[http_service.concurrency]
+type = "requests"
+# One machine has to take it all; Bazel's --jobs is what limits a build.
+soft_limit = 1000
+hard_limit = 2000
+
+[http_service.http_options]
+h2_backend = true
+# Seconds without a byte. Buildfarm sends something every 20 s while an action runs.
+idle_timeout = 600
+
+[http_service.tls_options]
+alpn = ["h2"]
+
+# Not a check of the service: Fly would hold back calls until one passes, at every wake-up. The port
+# is open from the first moment, and early calls wait there.
+[checks.proxy]
+type = "http"
+port = 8080
+method = "GET"
+path = "/healthz"
+grace_period = "30s"
+interval = "15s"
+timeout = "5s"

@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: pip install --user --no-deps actionlint-py==1.7.12.25 zizmor==1.33.1
+      - run: shellcheck start.sh test/*.sh
+      - run: actionlint
+      - run: zizmor --offline --quiet --min-severity medium .github/workflows
+
+  # The image, as it runs on Fly: linux x86_64.
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Bazelisk
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/bazel" https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64
+          echo "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1  $RUNNER_TEMP/bazel" | sha256sum --check
+          sudo install "$RUNNER_TEMP/bazel" /usr/local/bin/bazel
+      - run: docker build --tag grotz .
+      - name: It must not start without a key
+        run: |
+          if timeout 60 docker run --rm --privileged grotz; then exit 1; fi
+          timeout 60 docker run --rm --privileged grotz 2>&1 | grep 'GROTZ_KEY must be set'
+      - name: Start
+        run: |
+          key=$(openssl rand -hex 32)
+          echo "::add-mask::$key"
+          echo "GROTZ_KEY=$key" >> "$GITHUB_ENV"
+          # Privileged, because a Fly machine is a whole virtual machine, where this runs as root.
+          GROTZ_KEY=$key docker run --detach --name grotz --privileged --env GROTZ_KEY \
+            --volume data:/data --publish 127.0.0.1:8080:8080 --stop-timeout 120 grotz
+      # What these two check for shows as a hang.
+      - run: test/smoke.sh grpc://localhost:8080
+        timeout-minutes: 8
+      - name: The cache survives a restart
+        run: |
+          docker stop grotz
+          docker start grotz
+          test/smoke.sh grpc://localhost:8080 amd64 cached
+      - run: test/stops.sh grotz
+        timeout-minutes: 10
+      - if: always()
+        run: docker logs --tail 200 grotz

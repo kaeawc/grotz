@@ -1,0 +1,141 @@
+# grotz
+
+[Buildfarm](https://github.com/buildfarm/buildfarm), a remote cache and remote execution for Bazel,
+on one [Fly.io](https://fly.io) machine that sleeps when nobody builds. For one person's projects.
+
+One image holds Redis, the Buildfarm server, one worker (Ubuntu 24.04, GCC 13, git) and a small proxy.
+Buildfarm can't check who is connecting, so the proxy does: every call needs a key. The machine stops
+after 10 minutes without a call that has it, and the next call starts it again. The cache is on a
+volume and stays.
+
+## What it costs
+
+[Fly's prices](https://fly.io/pricing.md) in Virginia on 13 December 2026, for a month with 40 hours awake:
+
+| | | |
+| --- | --- | --- |
+| Machine, performance-4x, 8 GB | 40 h × $0.1833 | $7.33 |
+| Volume | 20 GB × $0.15 | $3.00 |
+| Image while asleep | 1.4 GB × $0.15 | $0.21 |
+| Outgoing traffic | 10 GB × $0.02 | $0.20 |
+| | | **$10.74** |
+
+Asleep all month it is $3.21. A single build costs at least 10 minutes awake, 3 cents. If something
+keeps it awake all month, the machine is 730 h × $0.1833 = $133.81, so set a spending alert.
+Anyone who knows the address can wake it for 2 minutes at a time, which is why the name below is random
+and kept secret.
+
+## Set up
+
+You need `fly` and `gh`, both signed in, and a copy of this repository on GitHub.
+
+```bash
+app=grotz-$(openssl rand -hex 6)
+key=$(openssl rand -hex 32)
+fly apps create "$app"
+fly ips allocate-v4 --shared --app "$app"
+printf 'GROTZ_KEY=%s\n' "$key" | fly secrets import --stage --app "$app"
+fly tokens create deploy --app "$app" --expiry 8760h | gh secret set FLY_API_TOKEN
+printf '%s' "$app" | gh secret set FLY_APP
+gh workflow run deploy.yml
+printf 'build:fly --remote_executor=grpcs://%s.fly.dev\nbuild:fly --remote_header=x-grotz-key=%s\n' "$app" "$key"
+```
+
+Without the shared IPv4, the first deploy would add an IPv6 address of its own and print it in the public log.
+
+The last line prints what goes into `user.bazelrc` in each project. Keep that file out of git. When the
+workflow is done, check the server with `GROTZ_KEY=$key test/smoke.sh "grpcs://$app.fly.dev"`.
+
+In the project's `.bazelrc`:
+
+```
+build:fly --extra_execution_platforms=@toolchains_buildbuddy//platforms:linux_x86_64
+build:fly --extra_toolchains=@toolchains_buildbuddy//toolchains/cc:ubuntu_gcc_x86_64
+build:fly --platforms=@toolchains_buildbuddy//platforms:linux_x86_64
+build:fly --jobs=32
+build:fly --remote_download_minimal
+build:fly --remote_timeout=10m
+try-import %workspace%/user.bazelrc
+```
+
+and in `MODULE.bazel` (the module only describes the compiler; it doesn't need BuildBuddy):
+
+```
+bazel_dep(name = "toolchains_buildbuddy", version = "0.0.4")
+
+buildbuddy = use_extension("@toolchains_buildbuddy//:extensions.bzl", "buildbuddy")
+buildbuddy.platform(buildbuddy_container_image = "UBUNTU24_04_IMAGE")
+buildbuddy.gcc_toolchain(gcc_major_version = "13")
+```
+
+Then `bazel test --config=fly //...`.
+
+## Turn it off
+
+```bash
+fly scale count 0 --app "$app"   # nothing can wake it; deploy again to turn it on
+fly apps destroy "$app"          # deletes it, with its volume
+```
+
+`fly volumes list --app "$app"` shows what is still billed after the first.
+
+## What is and isn't isolated
+
+**Whoever has the key can run any program on the machine.** That is what remote execution is. Each
+action runs as its own unprivileged user, with no network, no way to the machine's host (vsock), no view
+of other processes, Redis or the key, and its own `/tmp`. Not isolated:
+
+- All actions share one Linux kernel and one user. A kernel exploit gets everything.
+- An action can read the whole cache, so every project's sources and outputs, and every file in the image
+  that isn't kept from ordinary users.
+- Whoever has the key can store a wrong result that others then use. Don't give it to pull requests
+  from strangers.
+- CPU and memory aren't limited. An action can slow the others down or make them run out of memory.
+
+To change the key, import a new one with the line above, without `--stage`.
+
+## Against BuildBuddy
+
+- No results pages and no CI runner. Leave out the `--bes_*` flags.
+- 4 cores, not 80 or more at once.
+- The first call after a sleep waits for the machine.
+- Actions have no network, and a limit of 10 minutes (tests: their own, up to an hour). They can't run
+  32-bit programs or use io_uring.
+- Outputs are files and directories: links arrive as copies of what they lead to. An action fails if it
+  leaves something that can't arrive: a FIFO or socket, links in a circle, or a link out of its directory
+  to anything but a readable file. A test's `TEST_TMPDIR` is exempt.
+- The cache starts empty after a crash, a stop that couldn't save it (a full volume) or a deploy that
+  changes the system packages or Buildfarm. Buildfarm doesn't check its files for damage, and the
+  compiler isn't part of an action's key.
+
+## Measured
+
+Not on Fly yet. On 13 December 2026 in Docker on an Apple M3 Max (arm64), limited to 4 CPUs and 8 GB,
+with the Mac busy (load average 50 to 100):
+
+| | | |
+| --- | --- | --- |
+| `docker start` to the first accepted call, empty cache | 1.1 to 3.4 s | `GetCapabilities`, with curl |
+| The same after a stop, with a cache | 0.9 to 2.8 s | |
+| Memory at idle | 273 MiB | `docker stats` |
+| [rust-build](https://github.com/kaeawc/rust-build) at 1e3f456, one crate, nothing cached | 31 and 40 s, 877 MiB at most | `bazel test //crates/rb-core:unit` |
+| All of it, with that crate cached | 61 s, 1.6 GiB at most | `bazel test //...` |
+| One crate, all cached, after `bazel clean` | 1.4 s | `bazel test //crates/rb-core:unit` |
+
+With `--jobs=80 --remote_download_minimal` and the `linux_arm64` platform and `ubuntu_gcc_arm64` toolchain.
+Memory is without the file cache. On Fly, add the time the machine itself needs to start.
+
+## Run it here
+
+```bash
+docker build --tag grotz .
+export GROTZ_KEY=$(openssl rand -hex 32)
+docker run --detach --name grotz --privileged --env GROTZ_KEY --volume data:/data \
+  --publish 127.0.0.1:8080:8080 --stop-timeout 120 grotz
+test/smoke.sh grpc://localhost:8080        # on an ARM machine: ... arm64
+test/stops.sh grotz                        # the same; stops and restarts a container of its own
+```
+
+## License
+
+MIT or Apache-2.0, at your option.

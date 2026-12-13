@@ -1,0 +1,195 @@
+// Command proxy stands between the internet and Buildfarm, which has no way to check who is
+// connecting. Every call needs the key in the x-grotz-key header.
+//
+//	proxy listen COMMAND...   open the public port, then run COMMAND cut off from the network
+//	proxy serve               check keys and forward calls; exits with 0 when nobody is building
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"errors"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/kaeawc/grotz/netns"
+)
+
+const (
+	keyHeader = "x-grotz-key"
+	// A machine that woke up and got no call with the key was woken by a scanner: sleep again soon.
+	wakeGrace = 2 * time.Minute
+)
+
+func main() {
+	log.SetFlags(0)
+	log.SetPrefix("proxy: ")
+	var err error
+	switch {
+	case len(os.Args) > 2 && os.Args[1] == "listen":
+		err = listen(os.Args[2:])
+	case len(os.Args) == 2 && os.Args[1] == "serve":
+		err = serve()
+	default:
+		err = errors.New("usage: proxy listen COMMAND... | proxy serve")
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+// readKey fails rather than let anything run open.
+func readKey() ([32]byte, error) {
+	key := os.Getenv("GROTZ_KEY")
+	if len(key) < 32 || strings.TrimSpace(key) != key {
+		return [32]byte{}, errors.New("GROTZ_KEY must be set, to at least 32 characters with no spaces around them")
+	}
+	return sha256.Sum256([]byte(key)), nil
+}
+
+// listen opens the port, then moves into a new network namespace that has only a loopback device
+// and runs the command there. So nothing else can be reached from outside the machine, whatever
+// address it listens on (Buildfarm's worker has no setting for that). The open port keeps working,
+// because a socket belongs to the namespace it was made in. Callers queue on it until `serve`
+// takes over, so the first call after a wake-up waits instead of failing.
+func listen(command []string) error {
+	if _, err := readKey(); err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", ":8080")
+	if err != nil {
+		return err
+	}
+	file, err := listener.(*net.TCPListener).File()
+	if err != nil {
+		return err
+	}
+	fd := file.Fd()
+	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, fd, syscall.F_SETFD, 0); errno != 0 {
+		return os.NewSyscallError("fcntl", errno) // it must survive the exec below
+	}
+	// Only this thread changes namespace, and it is the one that becomes the command.
+	runtime.LockOSThread()
+	if err := syscall.Unshare(syscall.CLONE_NEWNET); err != nil {
+		return os.NewSyscallError("unshare", err)
+	}
+	if err := netns.LoopbackUp(); err != nil {
+		return err
+	}
+	environment := append(os.Environ(), "LISTENER_FD="+strconv.Itoa(int(fd)))
+	return os.NewSyscallError("exec", syscall.Exec(command[0], command, environment))
+}
+
+func serve() error {
+	want, err := readKey()
+	if err != nil {
+		return err
+	}
+	minutes, err := strconv.Atoi(os.Getenv("IDLE_MINUTES"))
+	if err != nil || minutes < 0 {
+		return errors.New("IDLE_MINUTES must be a number (0: never sleep)")
+	}
+	idle := time.Duration(minutes) * time.Minute
+	fd, err := strconv.Atoi(os.Getenv("LISTENER_FD"))
+	if err != nil {
+		return errors.New("LISTENER_FD is missing: start this through `proxy listen`")
+	}
+	listener, err := net.FileListener(os.NewFile(uintptr(fd), "listener"))
+	if err != nil {
+		return err
+	}
+
+	cleartextHTTP2 := new(http.Protocols)
+	cleartextHTTP2.SetUnencryptedHTTP2(true)
+	forward := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(&url.URL{Scheme: "http", Host: "127.0.0.1:8980"})
+			r.Out.Header.Del(keyHeader)
+		},
+		Transport: &http.Transport{Protocols: cleartextHTTP2, DisableCompression: true},
+		// No FlushInterval. Streams are flushed at once without it, and with it an error's headers
+		// are sometimes flushed before its end, which Bazel reports as "unexpected EOS".
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if r.Context().Err() == nil {
+				log.Printf("buildfarm: %v", err)
+			}
+			refuse(w, r, "14", "buildfarm did not answer", http.StatusBadGateway)
+		},
+	}
+
+	var active, lastUsed atomic.Int64
+	lastUsed.Store(time.Now().Add(min(wakeGrace, idle) - idle).UnixNano())
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			return // 200 and nothing else
+		}
+		// Hashing first makes both sides the same length, so the time taken says nothing.
+		got := sha256.Sum256([]byte(r.Header.Get(keyHeader)))
+		if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+			// Don't wait for a body that never ends.
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+			refuse(w, r, "16", "missing or wrong "+keyHeader, http.StatusUnauthorized)
+			return
+		}
+		active.Add(1)
+		defer func() {
+			lastUsed.Store(time.Now().UnixNano())
+			active.Add(-1)
+		}()
+		forward.ServeHTTP(w, r)
+	}
+
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true) // Fly's health check
+	protocols.SetUnencryptedHTTP2(true)
+	server := &http.Server{
+		Handler:           http.HandlerFunc(handler),
+		Protocols:         protocols,
+		HTTP2:             &http.HTTP2Config{MaxConcurrentStreams: 1000},
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		// No read or write timeout: a call lasts as long as its compile or upload.
+	}
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for range time.Tick(time.Second) {
+			quiet := time.Since(time.Unix(0, lastUsed.Load()))
+			if idle > 0 && active.Load() == 0 && quiet > idle {
+				log.Print("no calls, going to sleep")
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = server.Shutdown(ctx) // the process ends either way
+				return
+			}
+		}
+	}()
+	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	<-stopped
+	return nil
+}
+
+// refuse answers a gRPC call with a gRPC status, so that clients show the message.
+func refuse(w http.ResponseWriter, r *http.Request, code, message string, httpStatus int) {
+	if !strings.HasPrefix(r.Header.Get("content-type"), "application/grpc") {
+		w.WriteHeader(httpStatus)
+		return
+	}
+	w.Header().Set("content-type", "application/grpc")
+	w.Header().Set("grpc-status", code)
+	w.Header().Set("grpc-message", message)
+}
