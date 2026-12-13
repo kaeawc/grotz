@@ -11,7 +11,7 @@ RUN CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go build -trimpath -ldflags='-s 
 FROM bazelbuild/buildfarm-server:2.18.1@sha256:1735abf349ba8c2b87f3b279b31935db0d536c3ad2f78ff83f207502a1eb8a46 AS server
 
 # The last release series of Redis with a BSD licence, built for a glibc older than Ubuntu 24.04's.
-FROM redis:7.2.17-bookworm@sha256:8ee762cfc4d740ebe5f1371b108487a129cf5fd68b40156d183fc17f0ae512dc AS redis
+FROM redis:8.4.0-bookworm@sha256:c22af04bb576503bf16b3e34a1fd2fd82de0f765afd866d2e380145e0af30d78 AS redis
 
 # Ubuntu 24.04 with GCC 13, JDK 21 and the worker. Actions use what is installed here.
 FROM bazelbuild/buildfarm-worker:2.18.1@sha256:185f7db23442ef7744a4f0f46aa666741a3be346edc8b7b64aa4e7091234d6e5
