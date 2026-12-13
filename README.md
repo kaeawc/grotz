@@ -30,14 +30,15 @@ and kept secret.
 You need `fly` and `gh`, both signed in, and a copy of this repository on GitHub.
 
 ```bash
+repo=YOUR_NAME/grotz # the copy; in a fork, gh would take the original
 app=grotz-$(openssl rand -hex 6)
 key=$(openssl rand -hex 32)
 fly apps create "$app"
 fly ips allocate-v4 --shared --app "$app"
 printf 'GROTZ_KEY=%s\n' "$key" | fly secrets import --stage --app "$app"
-fly tokens create deploy --app "$app" --expiry 8760h | gh secret set FLY_API_TOKEN
-printf '%s' "$app" | gh secret set FLY_APP
-gh workflow run deploy.yml
+fly tokens create deploy --app "$app" --expiry 8760h | gh secret set FLY_API_TOKEN --repo "$repo"
+printf '%s' "$app" | gh secret set FLY_APP --repo "$repo"
+gh workflow run deploy.yml --repo "$repo"
 printf 'build:fly --remote_executor=grpcs://%s.fly.dev\nbuild:fly --remote_header=x-grotz-key=%s\n' "$app" "$key"
 ```
 
@@ -104,9 +105,9 @@ To change the key, import a new one with the line above, without `--stage`.
 - Outputs are files and directories: links arrive as copies of what they lead to. An action fails if it
   leaves something that can't arrive: a FIFO or socket, links in a circle, or a link out of its directory
   to anything but a readable file. A test's `TEST_TMPDIR` is exempt.
-- The cache starts empty after a crash, a stop that couldn't save it (a full volume) or a deploy that
-  changes the system packages or Buildfarm. Buildfarm doesn't check its files for damage, and the
-  compiler isn't part of an action's key.
+- The cache starts empty after a crash, a start that failed, a stop that couldn't save it (a full
+  volume) or a deploy that changes the system packages, Buildfarm, its settings or the sandbox.
+  Buildfarm doesn't check its files for damage, and the compiler isn't part of an action's key.
 
 ## Measured
 

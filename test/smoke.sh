@@ -2,7 +2,7 @@
 # Checks a running server from outside, local or on Fly. Needs bazelisk (as `bazel`) and curl.
 #
 #   GROTZ_KEY=... test/smoke.sh grpc://localhost:8080 [amd64|arm64]          everything
-#   GROTZ_KEY=... test/smoke.sh grpc://localhost:8080 [amd64|arm64] cached   all from the cache
+#   GROTZ_KEY=... test/smoke.sh grpc://localhost:8080 [amd64|arm64] cached   after that and a restart
 set -euo pipefail
 
 endpoint=$1
@@ -46,8 +46,17 @@ all_cached() {
   if grep -Eq 'processes?: (.* )?[0-9]+ remote[,.]' "$log"; then fail "something ran again"; fi
 }
 
+# refused TARGET MESSAGE: it must fail, and say why.
+refused() {
+  if remote build "//:$1"; then fail "$1 was built"; fi
+  grep -Eq "$2" "$log" || fail "$1 failed for another reason"
+}
+out='a link out of the action.s directory'
+
 if [[ $mode == cached ]]; then
   all_cached
+  # Only here: Redis's data is a file only after a first stop.
+  refused steals_redis_data "$out"
   echo "PASSED: everything came from the cache"
   exit
 fi
@@ -66,14 +75,8 @@ remote test //... --noremote_accept_cached
 grep -Eq 'processes?: (.* )?[0-9]+ remote[,.]' "$log" || fail "nothing ran remotely"
 all_cached
 
-# refused TARGET MESSAGE: it must fail, and say why.
-refused() {
-  if remote build "//:$1"; then fail "$1 was built"; fi
-  grep -Eq "$2" "$log" || fail "$1 failed for another reason"
-}
-out='a link out of the action.s directory'
-refused steals_redis_data "was not created|$out" # the dump is there only after a first stop
 refused steals_key "$out"
+refused tmpdir_out 'TEST_TMPDIR: .*path escapes'
 refused link_out "$out"
 refused links_in_a_circle 'a link to a directory that holds it'
 refused fifo 'not a file, a directory or a link'

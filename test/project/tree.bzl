@@ -5,7 +5,8 @@ def _tree_impl(ctx):
     ctx.actions.run_shell(
         outputs = [out],
         command = "cd %s && %s" % (out.path, ctx.attr.cmd),
+        env = ctx.attr.env,
     )
     return DefaultInfo(files = depset([out]))
 
-tree = rule(_tree_impl, attrs = {"cmd": attr.string()})
+tree = rule(_tree_impl, attrs = {"cmd": attr.string(), "env": attr.string_dict()})

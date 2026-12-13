@@ -18,13 +18,20 @@ redis() { timeout 60 redis-cli -h 127.0.0.1 "$@"; }
 #   check it when it starts, so it would give the file to an action as if it were whole.
 # - Another image can have another compiler in /usr/bin. Actions don't name it as an input, so old
 #   results would pass for new ones.
-trap 'exit 0' TERM INT # until the marker goes, there is nothing to save
+# - If a start failed, the cache may be why, and the next start would fail too.
+# So the marker goes before anything uses the cache, and only an orderly stop puts it back.
+trap 'exit 0' TERM INT
 image=$(cat /etc/image-id)
-if [[ ! -f /data/clean || $(cat /data/clean) != "$image" ]]; then
+mark_clean() { echo "$image" > /data/clean && sync -f /data; }
+whole=
+if [[ -f /data/clean && $(cat /data/clean) == "$image" ]]; then
+  whole=yes
+  trap 'mark_clean || true; exit 0' TERM INT # until Buildfarm runs, nothing changes the cache
+fi
+rm -f /data/clean
+sync -f /data
+if [[ -z $whole ]]; then
   echo "start: no orderly stop by this image before this, so the cache starts empty"
-  # First the marker, or a half-deleted cache could pass for a whole one.
-  rm -f /data/clean
-  sync -f /data
   rm -rf /data/redis /data/worker
 fi
 # What interrupted actions left.
@@ -40,16 +47,22 @@ redis_pid=$!
 start_limit=300
 stop_limit=100 # less than kill_timeout in fly.toml
 until [[ $(redis ping 2>&1) == PONG ]]; do
-  [[ -d /proc/$redis_pid && $SECONDS -lt $start_limit ]]
+  if [[ ! -d /proc/$redis_pid || $SECONDS -ge $start_limit ]]; then
+    echo "start: Redis doesn't answer, so the next start is empty"
+    exit 1
+  fi
   sleep 0.05
 done
 
+# How to end Buildfarm. A worker that is told to stop while it starts waits for ever. Until it has taken
+# a call there is nothing to finish, so kill it.
+end_buildfarm=KILL
 # Ends everything and saves what keeps the cache. Any step that fails leaves out the marker.
 save() {
   pkill -U keycheck || true
   # The server, the worker and, because it would wait for them, its running actions: the sandbox
   # keeps the worker as its real user.
-  while pkill -U buildfarm; do sleep 0.5; done
+  while pkill -"$end_buildfarm" -U buildfarm; do sleep 0.5; done
   # Keep only results. What was queued or running belongs to builds that are gone, and the worker
   # lists its files again when it starts.
   redis --scan | { grep -v '^ActionCache:' || true; } | xargs -r -d '\n' redis-cli -h 127.0.0.1 unlink | tail -1
@@ -57,7 +70,7 @@ save() {
   # this save worked.
   rm -f /data/redis/dump.rdb
   redis shutdown save
-  [[ -f /data/redis/dump.rdb ]] && sync -f /data && echo "$image" > /data/clean && sync -f /data
+  [[ -f /data/redis/dump.rdb ]] && sync -f /data && mark_clean
 }
 # stop STATUS: ends with STATUS even if saving fails, because a failure would start the machine again.
 stop() {
@@ -69,6 +82,8 @@ stop() {
   if [[ -d /proc/$saver ]]; then
     # The saver first, so that it can't go on and call the cache clean.
     kill -KILL "$saver" || true
+    echo "start: still running after $stop_limit s:"
+    ps -o user,etimes,stat,args -U redis,buildfarm,keycheck | cut -c1-150 || true
     pkill -KILL -U redis,buildfarm,keycheck || true
   elif wait "$saver"; then
     echo "start: stopped, cache kept"
@@ -78,8 +93,6 @@ stop() {
   exit "$1"
 }
 trap 'stop 0' TERM INT
-rm -f /data/clean
-sync -f /data
 
 java=(java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:+ExitOnOutOfMemoryError)
 run buildfarm --bounding-set=-all --no-new-privs "${java[@]}" -Xmx768m \
@@ -105,10 +118,14 @@ ready() {
 }
 until ready; do
   for pid in "$redis_pid" "$server_pid" "$worker_pid"; do
-    [[ -d /proc/$pid && $SECONDS -lt $start_limit ]] || stop 1
+    if [[ ! -d /proc/$pid || $SECONDS -ge $start_limit ]]; then
+      echo "start: not ready after $SECONDS s, so the next start is empty"
+      exit 1 # not `stop`, which would keep the cache
+    fi
   done
   sleep 0.1
 done
+end_buildfarm=TERM
 setpriv --reuid keycheck --regid keycheck --clear-groups --bounding-set=-all --no-new-privs proxy serve &
 proxy_pid=$!
 echo "start: ready after $SECONDS s"
