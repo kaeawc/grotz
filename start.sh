@@ -3,11 +3,18 @@
 # the cache. `proxy listen` starts this in a network namespace that nothing outside can reach.
 set -euo pipefail
 
-# run USER COMMAND...: with an empty environment (this one holds the key) and without the open port.
+# HISTORY_FD and HISTORY_PID are there when DATABASE_URL is: the pipe to `proxy history`, which
+# `proxy listen` started outside the namespace (proxy/history.go). Only `proxy serve` writes to it.
+history_fd=${HISTORY_FD:-}
+history_pid=${HISTORY_PID:-}
+
+# run USER COMMAND...: with an empty environment (this one holds the key), without the open port and
+# without the pipe to the history.
 run() {
   local user=$1
   shift
   exec {LISTENER_FD}>&-
+  if [[ -n $history_fd ]]; then exec {history_fd}>&-; fi
   exec env -i PATH="$PATH" LANG=C.UTF-8 setpriv --reuid "$user" --regid "$user" --clear-groups "$@"
 }
 redis() { timeout 60 redis-cli -h 127.0.0.1 "$@"; }
@@ -72,6 +79,23 @@ save() {
   redis shutdown save
   [[ -f /data/redis/dump.rdb ]] && sync -f /data && mark_clean
 }
+# alive PID: it runs (a zombie has ended).
+alive() {
+  local state
+  [[ -r /proc/$1/stat ]] && read -r _ _ state _ < "/proc/$1/stat" 2> /dev/null && [[ $state != Z ]]
+}
+# The proxy has ended, so once this copy of the pipe is closed, the history reads the end, sends the
+# last batch and ends. It gets 15 s (stop_limit + 15 < kill_timeout), and never changes how this ends.
+end_history() {
+  [[ -n $history_fd ]] || return 0
+  exec {history_fd}>&-
+  local limit=$((SECONDS + 15))
+  while alive "$history_pid" && [[ $SECONDS -lt $limit ]]; do sleep 0.1; done
+  if alive "$history_pid"; then
+    echo "start: the history didn't end in 15 s; its last calls are lost"
+    kill -KILL "$history_pid" 2> /dev/null || true
+  fi
+}
 # stop STATUS: ends with STATUS even if saving fails, because a failure would start the machine again.
 stop() {
   trap '' TERM INT
@@ -87,9 +111,11 @@ stop() {
     pkill -KILL -U redis,buildfarm,keycheck || true
   elif wait "$saver"; then
     echo "start: stopped, cache kept"
+    end_history || true
     exit "$1"
   fi
   echo "start: stopped, but the cache could not be saved, so the next start is empty"
+  end_history || true
   exit "$1"
 }
 trap 'stop 0' TERM INT

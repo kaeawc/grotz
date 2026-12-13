@@ -6,6 +6,9 @@ kill_signal = "SIGTERM"
 # starts with an empty cache.
 kill_timeout = 120
 
+# Secrets, set with `fly secrets`: GROTZ_KEY, the key every call needs, and DATABASE_URL, a Neon
+# connection string for the history of calls (optional; see the README).
+
 [env]
 # The machine stops itself after this long without a call that has the key (proxy/main.go). Fly's
 # own auto stop samples the load now and then, so it could stop the machine between two calls of a

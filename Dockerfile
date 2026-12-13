@@ -6,7 +6,7 @@ COPY netns netns
 COPY proxy proxy
 COPY sandbox sandbox
 # Static: see sandbox/main.go.
-RUN CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/ ./proxy ./sandbox
+RUN CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test ./... && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/ ./proxy ./sandbox
 
 FROM bazelbuild/buildfarm-server:2.18.1@sha256:1735abf349ba8c2b87f3b279b31935db0d536c3ad2f78ff83f207502a1eb8a46 AS server
 
@@ -23,7 +23,8 @@ RUN apt-get update --snapshot 20261212T000000Z \
 RUN useradd --uid 2001 --user-group --no-create-home --shell /usr/sbin/nologin redis \
   && useradd --uid 2002 --user-group --no-create-home --shell /usr/sbin/nologin buildfarm \
   && useradd --uid 2003 --user-group --no-create-home --shell /usr/sbin/nologin keycheck \
-  && useradd --uid 2004 --user-group --no-create-home --shell /usr/sbin/nologin action
+  && useradd --uid 2004 --user-group --no-create-home --shell /usr/sbin/nologin action \
+  && useradd --uid 2005 --user-group --no-create-home --shell /usr/sbin/nologin history
 COPY --from=server /app/build_buildfarm/buildfarm-server_deploy.jar /opt/buildfarm-server.jar
 COPY --from=redis /usr/local/bin/redis-server /usr/local/bin/redis-cli /usr/local/bin/
 COPY --from=tools /out/proxy /usr/local/bin/proxy

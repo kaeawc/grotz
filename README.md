@@ -81,6 +81,44 @@ fly apps destroy "$app"          # deletes it, with its volume
 
 `fly volumes list --app "$app"` shows what is still billed after the first.
 
+## History
+
+With a [Neon](https://neon.com) database, the proxy keeps a row for every call that has the key, in a
+table `calls`: when it started, the method, its gRPC status, how long it took, the bytes each way, and
+what Bazel says about it (tool and version, invocation, action id, mnemonic, target, configuration). So
+**the targets and action ids of every project that builds here go to Neon.** Calls without the key and
+Fly's health checks aren't kept.
+
+To turn it on, create a Neon project and hand its address to Fly without printing it:
+
+```bash
+printf 'DATABASE_URL=%s\n' "$(neonctl connection-string --project-id YOUR_PROJECT)" |
+  fly secrets import --app "$app"
+```
+
+Without `DATABASE_URL` nothing is recorded and nothing changes. The proxy never waits for the
+history: when it falls behind, calls go unrecorded, and when Neon fails, a batch is tried three times
+and then dropped, with one line in the log. A process outside the proxy's network namespace sends
+rows every 5 seconds or every 500 rows, and the last ones when the machine goes to sleep.
+So Neon's compute wakes only while the machine is awake, and sleeps again after its own idle time
+(5 minutes by default).
+
+Builds, with cache hits (status 0) and misses (status 5):
+
+```sql
+select invocation, min(at) as started, count(*) as calls,
+  count(*) filter (where method like '%/GetActionResult' and status = 0) as hits,
+  count(*) filter (where method like '%/GetActionResult' and status = 5) as misses
+from calls group by invocation order by started desc limit 20;
+```
+
+The slowest actions, by mnemonic:
+
+```sql
+select mnemonic, count(*), percentile_cont(0.5) within group (order by millis) as median_ms, max(millis)
+from calls where method like '%/Execution/Execute' group by mnemonic order by max(millis) desc;
+```
+
 ## What is and isn't isolated
 
 **Whoever has the key can run any program on the machine.** That is what remote execution is. Each
