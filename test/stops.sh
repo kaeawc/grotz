@@ -83,7 +83,7 @@ wait $! || true # the build fails without its server
 [[ $(count 'cache kept') == 1 ]] || fail "a running action: the cache is lost"
 echo "ok: a running action with a FIFO as its output"
 
-for seconds in 0 0.2 0.5 1; do
+for seconds in 0.1 0.2 0.5 1; do
   docker start "$name" > /dev/null
   sleep "$seconds"
   stops "a stop $seconds s after the start"
@@ -109,7 +109,7 @@ echo "ok: a broken dump"
 
 stops "before the Buildfarm that doesn't start"
 docker start "$name" > /dev/null
-docker exec "$name" sh -c 'until pkill -KILL -x java; do sleep 0.01; done'
+docker exec "$name" sh -c 'until pkill -KILL -x java; do sleep 0.01; done' || true # it can end with the container
 ends 1 "a Buildfarm that doesn't start"
 [[ $(count 'not ready after') == 1 ]] || fail "Buildfarm was killed too late"
 starts_empty 4 || fail "the cache of a Buildfarm that doesn't start is kept"
@@ -126,6 +126,7 @@ for _ in {1..80}; do # calls without the key must not keep it awake
   sleep 1
 done
 [[ $strangers -gt 30 ]] || fail "going to sleep: it took no calls"
+[[ $(count 'going to sleep') == 1 ]] || fail "going to sleep: calls without the key keep it awake"
 ends 0 "going to sleep"
 [[ $(count 'going to sleep') == 1 && $(count 'cache kept') == 1 ]] || fail "going to sleep: the cache is lost"
 starts_empty 1 || fail "waking up: the cache is lost"

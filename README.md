@@ -27,7 +27,8 @@ and kept secret.
 
 ## Set up
 
-You need `fly` and `gh`, both signed in, and a copy of this repository on GitHub.
+You need `fly` and `gh`, both signed in, and a copy of this repository on GitHub. In a fork, first turn on
+workflows in its Actions tab.
 
 ```bash
 repo=YOUR_NAME/grotz # the copy; in a fork, gh would take the original
