@@ -72,6 +72,25 @@ buildbuddy.gcc_toolchain(gcc_major_version = "13")
 
 Then `bazel test --config=fly //...`.
 
+### From another Fly app
+
+A machine of another app in the same Fly organization, CI runners for example, can call grotz without
+going through the internet. Give grotz a private address once:
+
+```bash
+fly ips allocate-v6 --private --app "$app"
+```
+
+and point Bazel there:
+
+```
+build:fly --remote_executor=grpc://APP.flycast:8081
+```
+
+Traffic between machines in the same region is free, so put those machines in `iad` too. Use
+`.flycast`, not `.internal`: only the first goes through Fly's proxy, which wakes grotz. The key is
+needed all the same.
+
 ## Turn it off
 
 ```bash
