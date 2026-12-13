@@ -158,7 +158,7 @@ with the Mac busy (load average 50 to 100):
 | `docker start` to the first accepted call, empty cache | 1.1 to 3.4 s | `GetCapabilities`, with curl |
 | The same after a stop, with a cache | 0.9 to 2.8 s | |
 | Memory at idle | 273 MiB | `docker stats` |
-| [rust-build](https://github.com/kaeawc/rust-build) at 1e3f456, one crate, nothing cached | 31 and 40 s, 877 MiB at most | `bazel test //crates/rb-core:unit` |
+| [rust-build](https://github.com/tinkworks/rust-build) at 1e3f456, one crate, nothing cached | 31 and 40 s, 877 MiB at most | `bazel test //crates/rb-core:unit` |
 | All of it, with that crate cached | 61 s, 1.6 GiB at most | `bazel test //...` |
 | One crate, all cached, after `bazel clean` | 1.4 s | `bazel test //crates/rb-core:unit` |
 

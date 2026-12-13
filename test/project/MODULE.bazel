@@ -1,4 +1,4 @@
-# What smoke.sh builds. The toolchain and platforms are the ones kaeawc/rust-build uses.
+# What smoke.sh builds. The toolchain and platforms are the ones tinkworks/rust-build uses.
 module(name = "smoke")
 
 bazel_dep(name = "rules_cc", version = "0.2.30")

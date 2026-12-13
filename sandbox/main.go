@@ -24,7 +24,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/kaeawc/grotz/netns"
+	"github.com/tinkworks/grotz/netns"
 )
 
 const (
