@@ -69,6 +69,10 @@ stop() {
   if [[ -d /proc/$saver ]]; then
     # The saver first, so that it can't go on and call the cache clean.
     kill -KILL "$saver" || true
+    echo "start: still running after $stop_limit s:"
+    ps -o user,etimes,stat,args -U redis,buildfarm,keycheck | cut -c1-150 || true
+    pkill -QUIT -U buildfarm java || true # TEMPORARY: thread dumps
+    sleep 2
     pkill -KILL -U redis,buildfarm,keycheck || true
   elif wait "$saver"; then
     echo "start: stopped, cache kept"
