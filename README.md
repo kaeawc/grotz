@@ -188,6 +188,8 @@ To change the key, import a new one with the line above, without `--stage`.
 - The cache starts empty after a crash, a start that failed, a stop that couldn't save it (a full
   volume) or a deploy that changes the system packages, Buildfarm, its settings or the sandbox.
   Buildfarm doesn't check its files for damage, and the compiler isn't part of an action's key.
+- A full cache drops the files used longest ago. An action whose input it drops while the action waits
+  fails at once with the error that makes Bazel upload the input again and retry.
 
 ## Measured
 
@@ -215,6 +217,7 @@ docker run --detach --name grotz --privileged --env GROTZ_KEY --volume data:/dat
   --publish 127.0.0.1:8080:8080 --stop-timeout 120 grotz
 test/smoke.sh grpc://localhost:8080        # on an ARM machine: ... arm64
 test/stops.sh grotz                        # the same; stops and restarts a container of its own
+test/evicted.sh grotz                      # the same; an input the cache drops before its action runs
 ```
 
 ## License

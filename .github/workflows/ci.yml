@@ -61,5 +61,7 @@ jobs:
           test/smoke.sh grpc://localhost:8080 amd64 cached
       - run: test/stops.sh grotz
         timeout-minutes: 10
+      - run: test/evicted.sh grotz
+        timeout-minutes: 10
       - if: always()
         run: docker logs --tail 200 grotz
