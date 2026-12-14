@@ -14,14 +14,14 @@ volume and stays.
 
 | | | |
 | --- | --- | --- |
-| Machine, performance-4x, 8 GB | 40 h × $0.1833 | $7.33 |
-| Volume | 20 GB × $0.15 | $3.00 |
+| Machine, performance-16x, 32 GB | 40 h × $0.7332 | $29.33 |
+| Volume | 50 GB × $0.15 | $7.50 |
 | Image while asleep | 1.4 GB × $0.15 | $0.21 |
 | Outgoing traffic | 10 GB × $0.02 | $0.20 |
-| | | **$10.74** |
+| | | **$37.24** |
 
-Asleep all month it is $3.21. A single build costs at least 10 minutes awake, 3 cents. If something
-keeps it awake all month, the machine is 730 h × $0.1833 = $133.81, so set a spending alert.
+Asleep all month it is $7.71. A single build costs at least 10 minutes awake, 12 cents. If something
+keeps it awake all month, the machine is 730 h × $0.7332 = $535.24, so set a spending alert.
 Anyone who knows the address can wake it for 2 minutes at a time, which is why the name below is random
 and kept secret.
 
@@ -178,7 +178,7 @@ To change the key, import a new one with the line above, without `--stage`.
 ## Against BuildBuddy
 
 - No results pages and no CI runner. Leave out the `--bes_*` flags.
-- 4 cores, not 80 or more at once.
+- 16 cores, not 80 or more at once.
 - The first call after a sleep waits for the machine.
 - Actions have no network, and a limit of 10 minutes (tests: their own, up to an hour). They can't run
   32-bit programs or use io_uring.
