@@ -208,9 +208,7 @@ func serve() error {
 		if r.URL.Path == "/healthz" {
 			return // 200 and nothing else
 		}
-		// Hashing first makes both sides the same length, so the time taken says nothing.
-		got := sha256.Sum256([]byte(r.Header.Get(keyHeader)))
-		if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+		if !keyOK(want, r) {
 			// Don't wait for a body that never ends.
 			_ = http.NewResponseController(w).SetReadDeadline(time.Now())
 			refuse(w, r, "16", "missing or wrong "+keyHeader, http.StatusUnauthorized)
@@ -259,6 +257,13 @@ func serve() error {
 	}
 	<-stopped
 	return nil
+}
+
+// keyOK checks the key and nothing else: no other header, x-grotz-client included, has a say.
+func keyOK(want [32]byte, r *http.Request) bool {
+	// Hashing first makes both sides the same length, so the time taken says nothing.
+	got := sha256.Sum256([]byte(r.Header.Get(keyHeader)))
+	return subtle.ConstantTimeCompare(got[:], want[:]) == 1
 }
 
 // refuse answers a gRPC call with a gRPC status, so that clients show the message.
