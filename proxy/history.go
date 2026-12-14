@@ -259,7 +259,7 @@ func (rec *recorder) serve(next http.Handler, w http.ResponseWriter, r *http.Req
 			Status:          grpcStatus(w.Header()),
 			Millis:          time.Since(start).Milliseconds(),
 			BytesOut:        out.n,
-			Client:          cleanClient(r.Header.Get(clientHeader)),
+			Client:          cleanClient(lastValue(r.Header, clientHeader)),
 			requestMetadata: decodeMetadata(r.Header.Get(metadataHeader)),
 		}
 		if in != nil {
@@ -536,4 +536,14 @@ func history() error {
 	}
 	b.run(os.Stdin)
 	return nil
+}
+
+// lastValue is a header's last value. Bazel sends every --remote_header it is given, so a value on the
+// command line (CI's ".../ci") follows the one in .bazelrc (".../laptop"), and the last one wins.
+func lastValue(h http.Header, name string) string {
+	v := h.Values(name)
+	if len(v) == 0 {
+		return ""
+	}
+	return v[len(v)-1]
 }

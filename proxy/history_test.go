@@ -466,3 +466,15 @@ func TestNeonUnreachableIsNotLoggedWithAddress(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func TestClientTakesLastValue(t *testing.T) {
+	h := http.Header{}
+	if got := lastValue(h, clientHeader); got != "" {
+		t.Fatalf("no header: got %q", got)
+	}
+	h.Add(clientHeader, "o/r/laptop")
+	h.Add(clientHeader, "o/r/ci")
+	if got := lastValue(h, clientHeader); got != "o/r/ci" {
+		t.Fatalf("got %q, want the command line's o/r/ci", got)
+	}
+}
