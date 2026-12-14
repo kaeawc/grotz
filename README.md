@@ -57,6 +57,7 @@ build:fly --platforms=@toolchains_buildbuddy//platforms:linux_x86_64
 build:fly --jobs=32
 build:fly --remote_download_minimal
 build:fly --remote_timeout=10m
+build:fly --remote_header=x-grotz-client=OWNER/REPO/laptop
 try-import %workspace%/user.bazelrc
 ```
 
@@ -71,6 +72,12 @@ buildbuddy.gcc_toolchain(gcc_major_version = "13")
 ```
 
 Then `bazel test --config=fly //...`.
+
+`x-grotz-client` says who is calling, as `owner/repo/kind` with kind one of `laptop`, `ci`, `lane` or
+`mek` (a CI workflow or a lane sets it with `--remote_header=x-grotz-client=OWNER/REPO/ci` on the
+command line, which comes after the `.bazelrc`). It is only recorded in the history, never checked and
+never used to decide anything: anyone with the key can write anything there. The proxy keeps printable
+ASCII only, trimmed, at most 200 bytes. It is optional.
 
 ### From another Fly app
 
@@ -104,7 +111,8 @@ fly apps destroy "$app"          # deletes it, with its volume
 
 With a [Neon](https://neon.com) database, the proxy keeps a row for every call that has the key, in a
 table `calls`: when it started, the method, its gRPC status, how long it took, the bytes each way, and
-what Bazel says about it (tool and version, invocation, action id, mnemonic, target, configuration). So
+what Bazel says about it (tool and version, invocation, action id, mnemonic, target, configuration), and
+the `x-grotz-client` header. So
 **the targets and action ids of every project that builds here go to Neon.** Calls without the key and
 Fly's health checks aren't kept.
 
@@ -130,6 +138,20 @@ select invocation, min(at) as started, count(*) as calls,
   count(*) filter (where method like '%/GetActionResult' and status = 5) as misses
 from calls group by invocation order by started desc limit 20;
 ```
+
+Who uses it, by repository and kind of client (`client` is `owner/repo/kind`; calls without the header
+have none). Awake minutes are the minutes in which the client made a call, not the machine's own time:
+
+```sql
+select split_part(client, '/', 1) || '/' || split_part(client, '/', 2) as repository,
+  nullif(split_part(client, '/', 3), '') as kind,
+  count(*) as calls, sum(bytes_out) as bytes_out,
+  count(distinct date_trunc('minute', at)) as active_minutes
+from calls group by 1, 2 order by bytes_out desc;
+```
+
+The column `client` was added later: older rows have none, and the proxy adds it to an existing table
+by itself.
 
 The slowest actions, by mnemonic:
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -123,6 +124,59 @@ func TestRecordLine(t *testing.T) {
 	}
 }
 
+func TestCleanClient(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"", ""},
+		{"   ", ""},
+		{"  tinkworks/grotz/lane \t", "tinkworks/grotz/lane"},
+		{"a\x00b\r\nc\x7fd\x1b[31me", "abc" + "d[31me"},
+		{"caf\u00e9/\U0001F600/ci", "caf//ci"},
+		{strings.Repeat("x", 500), strings.Repeat("x", maxClient)},
+		{strings.Repeat("é", 500), ""},
+		{strings.Repeat("x", maxClient-1) + " yyy", strings.Repeat("x", maxClient-1)},
+	} {
+		if got := cleanClient(c.in); got != c.want {
+			t.Errorf("%q: got %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestClientColumn(t *testing.T) {
+	line, _ := json.Marshal(record{Client: "o/r/laptop"})
+	if !strings.Contains(string(line), `"client":"o/r/laptop"`) {
+		t.Errorf("client is missing: %s", line)
+	}
+	line, _ = json.Marshal(record{})
+	if strings.Contains(string(line), "client") {
+		t.Errorf("no client must be null: %s", line)
+	}
+}
+
+// The key check looks at the key header only.
+func TestKeyIgnoresClient(t *testing.T) {
+	want := sha256.Sum256([]byte(strings.Repeat("k", 32)))
+	for _, c := range []struct {
+		key, client string
+		ok          bool
+	}{
+		{strings.Repeat("k", 32), "", true},
+		{strings.Repeat("k", 32), "anyone/anything/ci", true},
+		{strings.Repeat("k", 32), strings.Repeat("\x00", 1000), true},
+		{"", "", false},
+		{"", "tinkworks/grotz/lane", false},
+		{strings.Repeat("x", 32), strings.Repeat("k", 32), false},
+	} {
+		r := httptest.NewRequest("POST", "/a.B/C", nil)
+		if c.key != "" {
+			r.Header.Set(keyHeader, c.key)
+		}
+		r.Header[http.CanonicalHeaderKey(clientHeader)] = []string{c.client}
+		if got := keyOK(want, r); got != c.ok {
+			t.Errorf("key %q, client %q: got %v", c.key, c.client, got)
+		}
+	}
+}
+
 func TestGrpcStatus(t *testing.T) {
 	for _, c := range []struct {
 		header http.Header
@@ -183,6 +237,7 @@ func TestRecorderThroughReverseProxy(t *testing.T) {
 
 	request, _ := http.NewRequest("POST", front.URL+"/a.B/C", strings.NewReader("1234567"))
 	request.Header.Set(metadataHeader, metadata(field(3, []byte("inv"))))
+	request.Header.Set(clientHeader, " acme/app/ci ")
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +249,7 @@ func TestRecorderThroughReverseProxy(t *testing.T) {
 	}
 	call := <-lines
 	if call.Method != "/a.B/C" || call.Status == nil || *call.Status != 5 || call.BytesIn != 7 ||
-		call.BytesOut != 11 || call.Invocation != "inv" {
+		call.BytesOut != 11 || call.Invocation != "inv" || call.Client != "acme/app/ci" {
 		t.Errorf("got %+v", call)
 	}
 
@@ -207,7 +262,7 @@ func TestRecorderThroughReverseProxy(t *testing.T) {
 		t.Fatalf("headers %v", response.Header)
 	}
 	call = <-lines
-	if call.Status == nil || *call.Status != 16 || call.BytesIn != 0 || call.Invocation != "" {
+	if call.Status == nil || *call.Status != 16 || call.BytesIn != 0 || call.Invocation != "" || call.Client != "" {
 		t.Errorf("trailers-only: got %+v", call)
 	}
 
@@ -300,6 +355,30 @@ func lines(n int) string {
 	return s.String()
 }
 
+// A table made before the column existed gets it before the first insert, which names it.
+func TestBatcherAddsClientColumnBeforeInserting(t *testing.T) {
+	var queries []string
+	b := &batcher{db: queryFunc(func(q string) error { queries = append(queries, q); return nil }),
+		size: 1, interval: time.Hour, logf: t.Fatalf}
+	b.run(strings.NewReader(`{"at":"2026-12-13T10:00:00Z","method":"/m","millis":1,"bytes_in":0,"bytes_out":0,"client":"o/r/ci"}` + "\n"))
+	alter, insert := -1, -1
+	for i, q := range queries {
+		if strings.Contains(q, "add column if not exists client text") {
+			alter = i
+		}
+		if strings.HasPrefix(q, "insert") && insert < 0 {
+			insert = i
+		}
+	}
+	if alter < 0 || insert < 0 || alter > insert || !strings.Contains(queries[insert], "configuration, client)") {
+		t.Errorf("queries: %q", queries)
+	}
+}
+
+type queryFunc func(q string) error
+
+func (f queryFunc) query(q string, _ ...any) error { return f(q) }
+
 func TestNeonEndpoint(t *testing.T) {
 	db, err := newNeon("postgresql://u:p@ep-cool-name-123456.us-east-2.aws.neon.tech/neondb?sslmode=require")
 	if err != nil || db.endpoint != "https://ep-cool-name-123456.us-east-2.aws.neon.tech/sql" {
@@ -320,8 +399,8 @@ func TestBatcherSizesAndEnd(t *testing.T) {
 	if f.inserts[2][0]["millis"] != 6.0 {
 		t.Errorf("last row %v", f.inserts[2][0])
 	}
-	// The table and its two indexes once, then the three inserts.
-	if f.queries != 6 {
+	// The table, its new column and its two indexes once, then the three inserts.
+	if f.queries != 7 {
 		t.Errorf("%d queries", f.queries)
 	}
 	for _, h := range f.headers {

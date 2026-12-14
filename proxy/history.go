@@ -27,6 +27,11 @@ import (
 
 const metadataHeader = "build.bazel.remote.execution.v2.requestmetadata-bin"
 
+// clientHeader says who is calling, as owner/repo/kind. It is recorded and never used to decide anything.
+const clientHeader = "x-grotz-client"
+
+const maxClient = 200
+
 // requestMetadata is what Bazel says about the action behind a call.
 type requestMetadata struct {
 	Tool          string `json:"tool,omitempty"`
@@ -47,6 +52,7 @@ type record struct {
 	Millis   int64     `json:"millis"`
 	BytesIn  int64     `json:"bytes_in"`
 	BytesOut int64     `json:"bytes_out"`
+	Client   string    `json:"client,omitempty"`
 	requestMetadata
 }
 
@@ -58,6 +64,22 @@ func clean(s string) string {
 		for !utf8.ValidString(s) {
 			s = s[:len(s)-1]
 		}
+	}
+	return s
+}
+
+// cleanClient keeps only printable ASCII of what the caller says it is, trimmed and at most maxClient
+// bytes. Nothing else can be trusted to be storable or worth keeping.
+func cleanClient(s string) string {
+	kept := make([]byte, 0, min(len(s), maxClient))
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x20 && s[i] <= 0x7e {
+			kept = append(kept, s[i])
+		}
+	}
+	s = strings.TrimSpace(string(kept))
+	if len(s) > maxClient {
+		s = strings.TrimSpace(s[:maxClient])
 	}
 	return s
 }
@@ -237,6 +259,7 @@ func (rec *recorder) serve(next http.Handler, w http.ResponseWriter, r *http.Req
 			Status:          grpcStatus(w.Header()),
 			Millis:          time.Since(start).Milliseconds(),
 			BytesOut:        out.n,
+			Client:          cleanClient(r.Header.Get(clientHeader)),
 			requestMetadata: decodeMetadata(r.Header.Get(metadataHeader)),
 		}
 		if in != nil {
@@ -316,8 +339,12 @@ const schema = `create table if not exists calls (
   correlated text,
   mnemonic text,
   target text,
-  configuration text
+  configuration text,
+  client text
 )`
+
+// The table may be older than the column: create table if not exists leaves it as it is.
+const schemaClient = `alter table calls add column if not exists client text`
 
 var schemaIndexes = []string{
 	`create index if not exists calls_invocation on calls (invocation)`,
@@ -325,9 +352,9 @@ var schemaIndexes = []string{
 }
 
 const insert = `insert into calls (at, method, status, millis, bytes_in, bytes_out, tool, tool_version,
-  action_id, invocation, correlated, mnemonic, target, configuration)
+  action_id, invocation, correlated, mnemonic, target, configuration, client)
 select at, method, status, millis, bytes_in, bytes_out, tool, tool_version,
-  action_id, invocation, correlated, mnemonic, target, configuration
+  action_id, invocation, correlated, mnemonic, target, configuration, client
 from json_populate_recordset(null::calls, $1::json)`
 
 // neon runs one query at a time through Neon's SQL over HTTP, the way its serverless driver does.
@@ -443,7 +470,7 @@ func (b *batcher) createTable() error {
 	if b.ready {
 		return nil
 	}
-	for _, q := range append([]string{schema}, schemaIndexes...) {
+	for _, q := range append([]string{schema, schemaClient}, schemaIndexes...) {
 		if err := b.db.query(q); err != nil {
 			return err
 		}
