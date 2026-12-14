@@ -31,7 +31,7 @@ worker:
   # Actions at once: 0 is one for each core. By default only a fifth as many prepare their inputs,
   # and one uploads.
   executeStageWidth: 0
-  inputFetchStageWidth: 4
+  inputFetchStageWidth: 8
   reportResultStageWidth: 4
   # Accept platform properties meant for other services, such as container-image.
   dequeueMatchSettings:

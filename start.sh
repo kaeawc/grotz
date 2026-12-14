@@ -121,11 +121,11 @@ stop() {
 trap 'stop 0' TERM INT
 
 java=(java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:+ExitOnOutOfMemoryError)
-run buildfarm --bounding-set=-all --no-new-privs "${java[@]}" -Xmx768m \
+run buildfarm --bounding-set=-all --no-new-privs "${java[@]}" -Xmx2g \
   -jar /opt/buildfarm-server.jar /etc/buildfarm.yml &
 server_pid=$!
 # No --no-new-privs: the worker starts the sandbox, which is setuid root.
-run buildfarm "${java[@]}" -Xmx1g \
+run buildfarm "${java[@]}" -Xmx6g \
   -jar /app/build_buildfarm/buildfarm-shard-worker_deploy.jar /etc/buildfarm.yml \
   --prometheus_port=9090 &
 worker_pid=$!

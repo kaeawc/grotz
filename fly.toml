@@ -16,13 +16,13 @@ kill_timeout = 120
 IDLE_MINUTES = "10"
 
 [[vm]]
-size = "performance-4x"
-memory = "8gb"
+size = "performance-16x"
+memory = "32gb"
 
 [mounts]
 source = "data"
 destination = "/data"
-initial_size = "20gb"
+initial_size = "50gb"
 # Everything on it can be built again.
 scheduled_snapshots = false
 
