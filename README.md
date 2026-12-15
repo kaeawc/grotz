@@ -253,6 +253,8 @@ On Fly, 2026-12-15, `iad`, `performance-16x` / 32 GB (16 cores), image at `06edc
 
 Notes: the cold and first-full rows include the machine wake (the machine was stopped). No-op and one-line ran with the machine already awake. Bazel reported critical path 75.5 s / 136.1 s / 0.0 s / 15.2 s and remote actions/cache hits 117/19, 357/19, 0/16 (action cache), 21/0 for those four rows. During the cold build `fly logs` showed no `expireEntry ... waiting` line (#18).
 
+mek's first cold `bazel test --config=rbe //...` ran 1963 s and failed (rc=34): the cache reached its 35 GB cap, 45 inputs were evicted mid-fetch, input-fetch deadlines expired, and 5 targets ended `Internal: Error creating exec dir` (#11, #18). The second run on a new output base took 109 s with most actions already in the cache; no-op and one-line ran after it.
+
 On 13 December 2026 in Docker on an Apple M3 Max (arm64), limited to 4 CPUs and 8 GB, with the Mac busy (load average 50 to 100):
 
 | | | |
@@ -277,6 +279,8 @@ commit has filled the cache. `--dry-run` prints the commands.
 | repo | date | cold | no-op | one-line | critical path | remote actions / cache hits |
 | --- | --- | --- | --- | --- | --- | --- |
 | [rust-build](https://github.com/tinkworks/rust-build) @ 2bf786f | 2026-12-15 | 110 s (`//crates/rb-core:unit`, cold output base, after wake) | 0.8 s (`//...`) | 16 s (`//...`, one line in `rb-core`) | 75.5 s / 0.0 s / 15.2 s | 117 remote / 19 cache hits; 16 action cache hits; 21 remote / 0 cache hits |
+| [mek](https://github.com/tinkworks/mek) @ 925a495 | 2026-12-15 | 109 s (`//...`, retry after the failed cold; 1093 action cache hits, 14 remote) — see note | 0.7 s (`//...`) | 23 s (`//...`, one line in `mek-core`) | 99.6 s / 0.0 s / 22.0 s | 14 remote / 1093 action cache hits; 14 action cache hits; 29 remote / 0 cache hits |
+| [waaagh](https://github.com/tinkworks/waaagh) @ 5dcadf1 | 2026-12-15 | 100 s (`//...`, cold output base) | 0.7 s (`//...`) | 11 s (`//...`, one line in `waaagh-core`) | 70.6 s / 0.0 s / 10.3 s | 299 remote / 146 cache hits; 10 action cache hits; 17 remote / 0 cache hits |
 
 ## Run it here
 
