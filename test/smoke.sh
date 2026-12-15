@@ -55,7 +55,7 @@ out='a link out of the action.s directory'
 
 if [[ $mode == cached ]]; then
   all_cached
-  # Only here: Redis's data is a file only after a first stop.
+  # Only here: Valkey's data is a file only after a first stop.
   refused steals_redis_data "$out"
   echo "PASSED: everything came from the cache"
   exit

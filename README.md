@@ -3,7 +3,7 @@
 [Buildfarm](https://github.com/buildfarm/buildfarm), a remote cache and remote execution for Bazel,
 on one [Fly.io](https://fly.io) machine that sleeps when nobody builds. For one person's projects.
 
-One image holds Redis, the Buildfarm server, one worker (Ubuntu 24.04, GCC 13, git) and a small proxy.
+One image holds Valkey (Buildfarm's Redis), the Buildfarm server, one worker (Ubuntu 24.04, GCC 13, git) and a small proxy.
 Buildfarm can't check who is connecting, so the proxy does: every call needs a key. The machine stops
 after 10 minutes without a call that has it, and the next call starts it again. The cache is on a
 volume and stays.
@@ -191,7 +191,7 @@ from calls where method like '%/Execution/Execute' group by mnemonic order by ma
 
 **Whoever has the key can run any program on the machine.** That is what remote execution is. Each
 action runs as its own unprivileged user, with no network, no way to the machine's host (vsock), no view
-of other processes, Redis or the key, and its own `/tmp`. Not isolated:
+of other processes, Valkey or the key, and its own `/tmp`. Not isolated:
 
 - All actions share one Linux kernel and one user. A kernel exploit gets everything.
 - An action can read the whole cache, so every project's sources and outputs, and every file in the image

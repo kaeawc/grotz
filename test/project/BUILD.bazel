@@ -38,7 +38,7 @@ genrule(
 
 # None of the targets below may build. smoke.sh has the message of each.
 
-# The worker would upload these two if it could read them: Redis's data, and the environment of
+# The worker would upload these two if it could read them: Valkey's data, and the environment of
 # process 1, which holds the key.
 genrule(
     name = "steals_redis_data",

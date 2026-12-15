@@ -41,7 +41,7 @@ count() { docker logs "$name" 2>&1 | grep -c "$1" || true; }
 # and nothing holds their inputs. An entry is a protocol buffer in base 64 that names its target.
 queued() {
   # shellcheck disable=SC2016 # expanded in the container
-  docker exec "$name" sh -c 'redis-cli -h 127.0.0.1 lrange "{}cpu" 0 -1 |
+  docker exec "$name" sh -c 'valkey-cli -h 127.0.0.1 lrange "{}cpu" 0 -1 |
     while read -r entry; do echo "$entry" | base64 -d; echo; done' | grep -ac "$1" || true
 }
 # cached DIGEST: the worker has the blob.
