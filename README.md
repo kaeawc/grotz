@@ -215,6 +215,21 @@ select mnemonic, count(*), percentile_cont(0.5) within group (order by millis) a
 from calls where method like '%/Execution/Execute' group by mnemonic order by max(millis) desc;
 ```
 
+Queue wait is in `queue_ms` on each `/Execution/Execute` row: the proxy reads the final
+`ExecuteResponse.result.execution_metadata` (`worker_start_timestamp` minus `queued_timestamp`) from
+the action's response stream, so queue wait can be read per repository (`client`). Older rows and
+calls whose response was too large to inspect have none:
+
+```sql
+select split_part(client, '/', 1) || '/' || split_part(client, '/', 2) as repository,
+  count(*) as actions, round(avg(queue_ms)) as mean_queue_ms,
+  round(percentile_cont(0.5) within group (order by queue_ms)::numeric) as p50_queue_ms,
+  round(percentile_cont(0.95) within group (order by queue_ms)::numeric) as p95_queue_ms
+from calls
+where method like '%Execution/Execute' and queue_ms is not null
+group by 1 order by actions desc;
+```
+
 ## Metrics
 
 Buildfarm serves Prometheus metrics inside the machine, and the proxy forwards them to callers with the
