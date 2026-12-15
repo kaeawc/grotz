@@ -22,10 +22,10 @@ volume and stays.
 
 Asleep all month it is $15.21. A single build costs at least 10 minutes awake, 12 cents. History in
 Neon from 13–15 December 2026: 18.8 hours awake over three active days (6.27 hours per active day;
-12.98 hours on the busiest day). At that rate, 30 days is about 188 hours awake: about $138 for the
-machine plus the volume (~$154 a month with this 40-hour table's other items). Per hour awake the
-machine is $0.7332. If something keeps it awake all month, the machine is 730 h × $0.7332 = $535.24,
-so set a spending alert.
+12.98 hours on the busiest day). Projected from that real usage, 30 days is about 188 hours awake:
+$137.92 machine + $15.00 volume + $0.21 image + ~$0.20 traffic ≈ **$153 a month** (the 40-hour table's
+total is $44.74). Per hour awake the machine is $0.7332. If something keeps it awake all month, the
+machine is 730 h × $0.7332 = $535.24, so set a spending alert.
 Anyone who knows the address can wake it for 2 minutes at a time, which is why the name below is random
 and kept secret.
 
@@ -51,6 +51,10 @@ Without the shared IPv4, the first deploy would add an IPv6 address of its own a
 
 The last line prints what goes into `user.bazelrc` in each project. Keep that file out of git. When the
 workflow is done, check the server with `GROTZ_KEY=$key test/smoke.sh "grpcs://$app.fly.dev"`.
+
+There are no releases or version tags. Deploying `main`'s image with `deploy.yml` is the artifact; run
+that workflow again after a merge to ship it, and sibling repositories pick it up through the app's
+address and key (nothing to migrate).
 
 In the project's `.bazelrc`:
 
