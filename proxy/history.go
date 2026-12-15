@@ -46,13 +46,14 @@ type requestMetadata struct {
 
 // record is one row of the table calls. The JSON names are its columns; a missing one is null.
 type record struct {
-	At       time.Time `json:"at"`
-	Method   string    `json:"method"`
-	Status   *int      `json:"status,omitempty"`
-	Millis   int64     `json:"millis"`
-	BytesIn  int64     `json:"bytes_in"`
-	BytesOut int64     `json:"bytes_out"`
-	Client   string    `json:"client,omitempty"`
+	At          time.Time `json:"at"`
+	Method      string    `json:"method"`
+	Status      *int      `json:"status,omitempty"`
+	Millis      int64     `json:"millis"`
+	BytesIn     int64     `json:"bytes_in"`
+	BytesOut    int64     `json:"bytes_out"`
+	Client      string    `json:"client,omitempty"`
+	QueueMillis *int64    `json:"queue_ms,omitempty"`
 	requestMetadata
 }
 
@@ -250,6 +251,11 @@ func (rec *recorder) serve(next http.Handler, w http.ResponseWriter, r *http.Req
 		r.Body = in
 	}
 	out := &countingWriter{ResponseWriter: w}
+	sniff := newQueueSniffer(r.URL.Path)
+	var response http.ResponseWriter = out
+	if sniff != nil {
+		response = &sniffWriter{ResponseWriter: out, sniff: sniff}
+	}
 	// Deferred: ReverseProxy ends a call that was cut off with a panic (http.ErrAbortHandler), and
 	// those are worth a row too.
 	defer func() {
@@ -262,12 +268,15 @@ func (rec *recorder) serve(next http.Handler, w http.ResponseWriter, r *http.Req
 			Client:          cleanClient(lastValue(r.Header, clientHeader)),
 			requestMetadata: decodeMetadata(r.Header.Get(metadataHeader)),
 		}
+		if sniff != nil {
+			call.QueueMillis = sniff.queueMs
+		}
 		if in != nil {
 			call.BytesIn = in.n.Load()
 		}
 		rec.add(call)
 	}()
-	next.ServeHTTP(out, r)
+	next.ServeHTTP(response, r)
 }
 
 func (rec *recorder) add(call record) {
@@ -340,11 +349,14 @@ const schema = `create table if not exists calls (
   mnemonic text,
   target text,
   configuration text,
-  client text
+  client text,
+  queue_ms bigint
 )`
 
-// The table may be older than the column: create table if not exists leaves it as it is.
+// The table may be older than the columns: create table if not exists leaves it as it is.
 const schemaClient = `alter table calls add column if not exists client text`
+
+const schemaQueue = `alter table calls add column if not exists queue_ms bigint`
 
 var schemaIndexes = []string{
 	`create index if not exists calls_invocation on calls (invocation)`,
@@ -352,9 +364,9 @@ var schemaIndexes = []string{
 }
 
 const insert = `insert into calls (at, method, status, millis, bytes_in, bytes_out, tool, tool_version,
-  action_id, invocation, correlated, mnemonic, target, configuration, client)
+  action_id, invocation, correlated, mnemonic, target, configuration, client, queue_ms)
 select at, method, status, millis, bytes_in, bytes_out, tool, tool_version,
-  action_id, invocation, correlated, mnemonic, target, configuration, client
+  action_id, invocation, correlated, mnemonic, target, configuration, client, queue_ms
 from json_populate_recordset(null::calls, $1::json)`
 
 // neon runs one query at a time through Neon's SQL over HTTP, the way its serverless driver does.
@@ -470,7 +482,7 @@ func (b *batcher) createTable() error {
 	if b.ready {
 		return nil
 	}
-	for _, q := range append([]string{schema, schemaClient}, schemaIndexes...) {
+	for _, q := range append([]string{schema, schemaClient, schemaQueue}, schemaIndexes...) {
 		if err := b.db.query(q); err != nil {
 			return err
 		}

@@ -370,7 +370,7 @@ func TestBatcherAddsClientColumnBeforeInserting(t *testing.T) {
 			insert = i
 		}
 	}
-	if alter < 0 || insert < 0 || alter > insert || !strings.Contains(queries[insert], "configuration, client)") {
+	if alter < 0 || insert < 0 || alter > insert || !strings.Contains(queries[insert], "configuration, client, queue_ms)") {
 		t.Errorf("queries: %q", queries)
 	}
 }
@@ -399,8 +399,8 @@ func TestBatcherSizesAndEnd(t *testing.T) {
 	if f.inserts[2][0]["millis"] != 6.0 {
 		t.Errorf("last row %v", f.inserts[2][0])
 	}
-	// The table, its new column and its two indexes once, then the three inserts.
-	if f.queries != 7 {
+	// The table, its two added columns and its two indexes once, then the three inserts.
+	if f.queries != 8 {
 		t.Errorf("%d queries", f.queries)
 	}
 	for _, h := range f.headers {
