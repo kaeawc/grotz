@@ -22,7 +22,7 @@ memory = "32gb"
 [mounts]
 source = "data"
 destination = "/data"
-initial_size = "50gb"
+initial_size = "100gb"
 # Everything on it can be built again.
 scheduled_snapshots = false
 
