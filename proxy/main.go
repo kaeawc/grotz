@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -33,6 +34,9 @@ const (
 	keyHeader = "x-grotz-key"
 	// A machine that woke up and got no call with the key was woken by a scanner: sleep again soon.
 	wakeGrace = 2 * time.Minute
+	// Prometheus ports inside the network namespace (buildfarm.yml and start.sh).
+	serverMetrics = "127.0.0.1:9091"
+	workerMetrics = "127.0.0.1:9090"
 )
 
 func main() {
@@ -219,6 +223,14 @@ func serve() error {
 			lastUsed.Store(time.Now().UnixNano())
 			active.Add(-1)
 		}()
+		switch r.URL.Path {
+		case "/metrics":
+			forwardMetrics(w, r, serverMetrics)
+			return
+		case "/metrics/worker":
+			forwardMetrics(w, r, workerMetrics)
+			return
+		}
 		if rec != nil {
 			rec.serve(forward, w, r)
 			return
@@ -257,6 +269,34 @@ func serve() error {
 	}
 	<-stopped
 	return nil
+}
+
+// forwardMetrics returns the Prometheus text from a loopback metrics server in the namespace. The key
+// is checked before this is called. A scrape that finds the key can also wake the machine.
+func forwardMetrics(w http.ResponseWriter, r *http.Request, addr string) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/metrics", nil)
+	if err != nil {
+		http.Error(w, "metrics not available", http.StatusBadGateway)
+		return
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		log.Printf("metrics %s: %v", addr, err)
+		http.Error(w, "metrics not available", http.StatusBadGateway)
+		return
+	}
+	defer response.Body.Close()
+	if contentType := response.Header.Get("Content-Type"); contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+	w.WriteHeader(response.StatusCode)
+	_, _ = io.Copy(w, io.LimitReader(response.Body, 8<<20))
 }
 
 // keyOK checks the key and nothing else: no other header, x-grotz-client included, has a say.

@@ -54,6 +54,9 @@ jobs:
       # What these two check for shows as a hang.
       - run: test/smoke.sh grpc://localhost:8080
         timeout-minutes: 8
+      - name: Metrics are served with the key
+        run: test/metrics.sh grpc://localhost:8080
+        timeout-minutes: 2
       - name: The cache survives a restart
         run: |
           docker stop grotz
