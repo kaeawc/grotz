@@ -241,8 +241,19 @@ To change the key, import a new one with the line above, without `--stage`.
 
 ## Measured
 
-Not on Fly yet. On 13 December 2026 in Docker on an Apple M3 Max (arm64), limited to 4 CPUs and 8 GB,
-with the Mac busy (load average 50 to 100):
+On Fly, 2026-12-15, `iad`, `performance-16x` / 32 GB (16 cores), image at `06edc0c`. Median of 3 runs per row.
+
+| | median (range) | command |
+| --- | --- | --- |
+| Stopped machine to the first accepted call | 6.0 s (5.5–6.4 s) | stop the machine, then POST `Capabilities/GetCapabilities` with the key (gRPC framing as in `test/smoke.sh`) |
+| [rust-build](https://github.com/tinkworks/rust-build) at 2bf786f, `//crates/rb-core:unit`, cold output base (first build after wake) | 110 s | `bazel clean --expunge && bazel test --config=rbe //crates/rb-core:unit` |
+| [rust-build](https://github.com/tinkworks/rust-build) at 2bf786f, `//...`, first full run after that | 139 s | `bazel test --config=rbe //...` |
+| [rust-build](https://github.com/tinkworks/rust-build) at 2bf786f, `//...`, nothing changed | 0.8 s | `bazel test --config=rbe //...` |
+| [rust-build](https://github.com/tinkworks/rust-build) at 2bf786f, `//...`, one line changed in a leaf crate | 16 s | change one line in `crates/rb-core/src/random.rs`, `bazel test --config=rbe //...`, restore |
+
+Notes: the cold and first-full rows include the machine wake (the machine was stopped). No-op and one-line ran with the machine already awake. Bazel reported critical path 75.5 s / 136.1 s / 0.0 s / 15.2 s and remote actions/cache hits 117/19, 357/19, 0/16 (action cache), 21/0 for those four rows. During the cold build `fly logs` showed no `expireEntry ... waiting` line (#18).
+
+On 13 December 2026 in Docker on an Apple M3 Max (arm64), limited to 4 CPUs and 8 GB, with the Mac busy (load average 50 to 100):
 
 | | | |
 | --- | --- | --- |
@@ -254,7 +265,7 @@ with the Mac busy (load average 50 to 100):
 | One crate, all cached, after `bazel clean` | 1.4 s | `bazel test //crates/rb-core:unit` |
 
 With `--jobs=80 --remote_download_minimal` and the `linux_arm64` platform and `ubuntu_gcc_arm64` toolchain.
-Memory is without the file cache. On Fly, add the time the machine itself needs to start.
+Memory is without the file cache. On Fly the machine's start is included in the cold rows above.
 
 ### Measure your own
 
@@ -265,6 +276,7 @@ commit has filled the cache. `--dry-run` prints the commands.
 
 | repo | date | cold | no-op | one-line | critical path | remote actions / cache hits |
 | --- | --- | --- | --- | --- | --- | --- |
+| [rust-build](https://github.com/tinkworks/rust-build) @ 2bf786f | 2026-12-15 | 110 s (`//crates/rb-core:unit`, cold output base, after wake) | 0.8 s (`//...`) | 16 s (`//...`, one line in `rb-core`) | 75.5 s / 0.0 s / 15.2 s | 117 remote / 19 cache hits; 16 action cache hits; 21 remote / 0 cache hits |
 
 ## Run it here
 
