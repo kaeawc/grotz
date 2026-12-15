@@ -58,6 +58,8 @@ build:fly --jobs=32
 build:fly --remote_download_minimal
 build:fly --remote_timeout=10m
 build:fly --remote_header=x-grotz-client=OWNER/REPO/laptop
+build:fly-readonly --config=fly
+build:fly-readonly --noremote_upload_local_results
 try-import %workspace%/user.bazelrc
 ```
 
@@ -72,6 +74,31 @@ buildbuddy.gcc_toolchain(gcc_major_version = "13")
 ```
 
 Then `bazel test --config=fly //...`.
+
+### Who writes results
+
+There is one key, and everyone who has it can store results. By
+[decision](https://github.com/tinkworks/grotz/issues/15), only two kinds of client do:
+
+| Client | Writes results? | Flags |
+| --- | --- | --- |
+| CI on `main` | yes | `--config=fly` |
+| The owner's laptop | yes | `--config=fly` |
+| Pull request jobs | no | `--config=fly-readonly` |
+| Lanes and agent workers | no | `--config=fly-readonly` |
+
+`--noremote_upload_local_results` (the whole of `fly-readonly`, besides `fly`) stops Bazel from
+uploading the results of actions it ran on its own machine. It does not stop the rest:
+
+- With remote execution, an action runs on grotz, and grotz stores its result. The flag doesn't change
+  that. Only a client that doesn't execute remotely (`--remote_cache` instead of `--remote_executor`)
+  is fully read-only.
+- Bazel still uploads the inputs of actions that run on grotz, and still reads everything.
+- Nothing checks it. A client that leaves the flag out writes, because the key allows it. This is a
+  convention, not enforcement: grotz has no read-only key.
+
+A pull request can change `.bazelrc` and the workflow, so this holds only for pull requests you trust.
+Revisit it when [mek](https://github.com/tinkworks/mek) runs pull requests from strangers.
 
 `x-grotz-client` says who is calling, as `owner/repo/kind` with kind one of `laptop`, `ci`, `lane` or
 `mek` (a CI workflow or a lane sets it with `--remote_header=x-grotz-client=OWNER/REPO/ci` on the
@@ -170,7 +197,8 @@ of other processes, Redis or the key, and its own `/tmp`. Not isolated:
 - An action can read the whole cache, so every project's sources and outputs, and every file in the image
   that isn't kept from ordinary users.
 - Whoever has the key can store a wrong result that others then use. Don't give it to pull requests
-  from strangers.
+  from strangers. For your own lanes and pull requests, [only CI on `main` and the owner's laptop
+  write](https://github.com/tinkworks/grotz/issues/15); see "Who writes results" above.
 - CPU and memory aren't limited. An action can slow the others down or make them run out of memory.
 
 To change the key, import a new one with the line above, without `--stage`.
