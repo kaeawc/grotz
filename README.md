@@ -15,13 +15,17 @@ volume and stays.
 | | | |
 | --- | --- | --- |
 | Machine, performance-16x, 32 GB | 40 h × $0.7332 | $29.33 |
-| Volume | 50 GB × $0.15 | $7.50 |
+| Volume | 100 GB × $0.15 | $15.00 |
 | Image while asleep | 1.4 GB × $0.15 | $0.21 |
 | Outgoing traffic | 10 GB × $0.02 | $0.20 |
-| | | **$37.24** |
+| | | **$44.74** |
 
-Asleep all month it is $7.71. A single build costs at least 10 minutes awake, 12 cents. If something
-keeps it awake all month, the machine is 730 h × $0.7332 = $535.24, so set a spending alert.
+Asleep all month it is $15.21. A single build costs at least 10 minutes awake, 12 cents. History in
+Neon from 13–15 December 2026: 18.8 hours awake over three active days (6.27 hours per active day;
+12.98 hours on the busiest day). At that rate, 30 days is about 188 hours awake: about $138 for the
+machine plus the volume (~$154 a month with this 40-hour table's other items). Per hour awake the
+machine is $0.7332. If something keeps it awake all month, the machine is 730 h × $0.7332 = $535.24,
+so set a spending alert.
 Anyone who knows the address can wake it for 2 minutes at a time, which is why the name below is random
 and kept secret.
 
@@ -54,7 +58,7 @@ In the project's `.bazelrc`:
 build:fly --extra_execution_platforms=@toolchains_buildbuddy//platforms:linux_x86_64
 build:fly --extra_toolchains=@toolchains_buildbuddy//toolchains/cc:ubuntu_gcc_x86_64
 build:fly --platforms=@toolchains_buildbuddy//platforms:linux_x86_64
-build:fly --jobs=32
+build:fly --jobs=8
 build:fly --remote_download_minimal
 build:fly --remote_timeout=10m
 build:fly --remote_header=x-grotz-client=OWNER/REPO/laptop
@@ -207,6 +211,24 @@ select mnemonic, count(*), percentile_cont(0.5) within group (order by millis) a
 from calls where method like '%/Execution/Execute' group by mnemonic order by max(millis) desc;
 ```
 
+## Metrics
+
+Buildfarm serves Prometheus metrics inside the machine, and the proxy forwards them to callers with the
+key (a scrape counts as activity, so it keeps the machine awake like a call):
+
+```bash
+curl -fsS -H "x-grotz-key: $key" "https://$app.fly.dev/metrics"         # server
+curl -fsS -H "x-grotz-key: $key" "https://$app.fly.dev/metrics/worker"  # worker
+```
+
+- **Queue wait:** `queued_time_s` histogram (seconds from an action's `queued_timestamp` to its
+  `worker_start_timestamp`), `queue_size{queue_name="cpu"}`, `dispatched_operations_size`,
+  `pre_queue_size`, `operations_stage_load`.
+- **Per repository:** server gRPC metrics carry `x_grotz_client` from the `x-grotz-client` header
+  (`grpc_server_handled_total`, `grpc_server_handling_seconds_*`).
+- **Worker execution and cache:** `execution_time_ms`, `input_fetch_time_ms`, `execution_slot_usage`,
+  `input_fetch_slot_usage`, `cas_size`, `cas_entry_count`, `cas_ttl_s`.
+
 ## What is and isn't isolated
 
 **Whoever has the key can run any program on the machine.** That is what remote execution is. Each
@@ -241,19 +263,28 @@ To change the key, import a new one with the line above, without `--stage`.
 
 ## Measured
 
-On Fly, 2026-12-15, `iad`, `performance-16x` / 32 GB (16 cores), image at `06edc0c`. Median of 3 runs per row.
+Fly measurements on 2026-12-15, `iad`, `performance-16x` / 32 GB (16 cores), 100 GB volume, with the
+machine awake. Each row is the median of 3 runs of `test/measure.sh` (a cold build has a fresh local
+Bazel output base and the remote cache still in use; then a no-op build and a one-line change in the
+leaf crate):
 
-| | median (range) | command |
-| --- | --- | --- |
-| Stopped machine to the first accepted call | 6.0 s (5.5–6.4 s) | stop the machine, then POST `Capabilities/GetCapabilities` with the key (gRPC framing as in `test/smoke.sh`) |
-| [rust-build](https://github.com/tinkworks/rust-build) at 2bf786f, `//crates/rb-core:unit`, cold output base (first build after wake) | 110 s | `bazel clean --expunge && bazel test --config=rbe //crates/rb-core:unit` |
-| [rust-build](https://github.com/tinkworks/rust-build) at 2bf786f, `//...`, first full run after that | 139 s | `bazel test --config=rbe //...` |
-| [rust-build](https://github.com/tinkworks/rust-build) at 2bf786f, `//...`, nothing changed | 0.8 s | `bazel test --config=rbe //...` |
-| [rust-build](https://github.com/tinkworks/rust-build) at 2bf786f, `//...`, one line changed in a leaf crate | 16 s | change one line in `crates/rb-core/src/random.rs`, `bazel test --config=rbe //...`, restore |
+| repo | commit | cold | no-op | one-line | critical path (cold / no-op / one-line) | remote actions / cache hits (cold / no-op / one-line) | command |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [rust-build](https://github.com/tinkworks/rust-build) | 2bf786f | 22 s (21–22) | 0.5 s (0–1) | 14 s (13–15) | 3.3 s / 0.01 s / 13.3 s | 0/512; 0/0; 21/0 | `test/measure.sh --config rbe CHECKOUT crates/rb-core/src/random.rs` |
+| [mek](https://github.com/tinkworks/mek) | 925a495 | 200 s (28–413) | 1 s (1–2) | 55 s (24–96) | 139.0 s / 0.01 s / 53.9 s | 281/427; 0/0; 23/0 | `test/measure.sh --config fly CHECKOUT crates/mek-core/src/lib.rs` |
+| [waaagh](https://github.com/tinkworks/waaagh) | 5dcadf1 | 29 s (24–48) | 1 s (0–1) | 10 s (10–10) | 4.0 s / 0.00 s / 9.9 s | 0/445; 0/0; 17/0 | `test/measure.sh --config rbe CHECKOUT crates/waaagh-core/src/lib.rs` |
 
-Notes: the cold and first-full rows include the machine wake (the machine was stopped). No-op and one-line ran with the machine already awake. Bazel reported critical path 75.5 s / 136.1 s / 0.0 s / 15.2 s and remote actions/cache hits 117/19, 357/19, 0/16 (action cache), 21/0 for those four rows. During the cold build `fly logs` showed no `expireEntry ... waiting` line (#18).
+The cold column ranges because the remote cache was still warming for some rows: mek's 3 cold runs were
+413, 200 and 28 s (cache hits 650, 427 and 708 of ~1100 actions); waaagh's were 48, 24 and 29 s;
+rust-build's were 22, 22 and 21 s. mek's one-line runs were 24, 96 and 55 s under other builds on the
+same machine. On the 50 GB volume a cold mek run had failed after 1963 s at the 35 GB cache cap
+(5 targets `Internal: Error creating exec dir`, see #11); with 100 GB the cache cap is 70 GB.
 
-mek's first cold `bazel test --config=rbe //...` ran 1963 s and failed (rc=34): the cache reached its 35 GB cap, 45 inputs were evicted mid-fetch, input-fetch deadlines expired, and 5 targets ended `Internal: Error creating exec dir` (#11, #18). The second run on a new output base took 109 s with most actions already in the cache; no-op and one-line ran after it.
+From a stopped machine, time to the first accepted call was 6.0 s median (5.5–6.4 s, 3 runs): stop the
+machine, then POST `Capabilities/GetCapabilities` with the key (gRPC framing as in `test/smoke.sh`).
+The first build after wake, with an empty cache: rust-build `//crates/rb-core:unit` 110 s (critical
+path 75.5 s, 117 remote / 19 cache hits), full `//...` 139 s (136.1 s, 357/19); waaagh full `//...`
+100 s (70.6 s, 299/146). No `expireEntry ... waiting` line in `fly logs` during those cold builds (#18).
 
 On 13 December 2026 in Docker on an Apple M3 Max (arm64), limited to 4 CPUs and 8 GB, with the Mac busy (load average 50 to 100):
 
