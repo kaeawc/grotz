@@ -75,6 +75,26 @@ buildbuddy.gcc_toolchain(gcc_major_version = "13")
 
 Then `bazel test --config=fly //...`.
 
+### One for each tenant
+
+`tenant.sh` does the same for a program to run (it needs `fly` and `openssl`, not `gh`): one app, volume and
+key for each tenant, so no tenant shares a cache with another.
+
+```bash
+./tenant.sh create acme           # prints the app, its URL and the lines for user.bazelrc
+./tenant.sh show acme             # prints them again
+./tenant.sh rotate-key acme       # a new key, which restarts the machine; prints the lines
+./tenant.sh destroy acme --yes    # removes the app and its volume
+```
+
+`create` makes `grotz-<12 random hex digits>`, allocates the shared IPv4, stages `GROTZ_KEY` and runs
+`fly deploy` from this copy of the repository; the volume comes from `[mounts]` and `primary_region` in
+`fly.toml`. It refuses a tenant that exists. The name and key go to stdout only; what `fly` prints is shown
+only if a step fails, with both blotted out. The tenant, its app and key are kept in
+`$GROTZ_TENANT_DIR` (default `~/.config/grotz/tenants`), one file for each, mode 600. Set `GROTZ_FLY_ORG` to create
+apps in an organization. `--dry-run` before the subcommand prints the `fly` commands, with the key
+blotted out, and changes nothing.
+
 ### Who writes results
 
 There is one key, and everyone who has it can store results. By
