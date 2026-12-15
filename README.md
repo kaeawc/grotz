@@ -324,6 +324,7 @@ docker run --detach --name grotz --privileged --env GROTZ_KEY --volume data:/dat
 test/smoke.sh grpc://localhost:8080        # on an ARM machine: ... arm64
 test/stops.sh grotz                        # the same; stops and restarts a container of its own
 test/evicted.sh grotz                      # the same; an input the cache drops before its action runs
+test/executor.sh grotz                     # the same; a CAS-only worker and an execution-only worker
 ```
 
 ## License

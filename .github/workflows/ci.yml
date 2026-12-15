@@ -66,5 +66,8 @@ jobs:
         timeout-minutes: 10
       - run: test/evicted.sh grotz
         timeout-minutes: 10
+      - name: A CAS-only worker and an execution-only worker
+        run: test/executor.sh grotz
+        timeout-minutes: 10
       - if: always()
         run: docker logs --tail 200 grotz
