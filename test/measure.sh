@@ -28,7 +28,9 @@ done
 }
 checkout=$(cd "${args[0]}" && pwd)
 leaf=${args[1]:-}
-repo=$(basename "$checkout")
+# A worktree's directory is not the repository: take the name from origin when there is one.
+repo=$(git -C "$checkout" remote get-url origin 2> /dev/null | sed -E 's#.*/##; s#\.git$##' || true)
+[[ -n $repo ]] || repo=$(basename "$checkout")
 log=$(mktemp)
 original=$(mktemp)
 touched=false
@@ -72,7 +74,8 @@ measure() {
     secs=- path=- remote=- hits=-
     return
   fi
-  path=$(sed -n 's/^INFO: Critical Path: //p' "$log" | tail -1)
+  # Bazel 9 puts it on the elapsed-time line: "Elapsed time: 12.3s, Critical Path: 4.5s".
+  path=$(sed -nE 's/^INFO: .*Critical Path: ([^ ,]+).*/\1/p' "$log" | tail -1)
   local summary
   summary=$(grep -E '^INFO: [0-9]+ processes?:' "$log" | tail -1 || true)
   hits=$(sed -nE 's/.* ([0-9]+) remote cache hits?.*/\1/p' <<< "$summary")
