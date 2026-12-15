@@ -1,6 +1,8 @@
 # Buildfarm 2.18.1, server and worker. What isn't here keeps its default:
 # https://github.com/buildfarm/buildfarm/blob/2.18.1/_site/docs/configuration/configuration.md
-prometheusPort: 0
+# The server serves Prometheus metrics here; the worker's --prometheus_port=9090 (start.sh) wins for
+# the worker. The proxy exposes them as /metrics and /metrics/worker to callers with the key.
+prometheusPort: 9091
 # Seconds, for actions without a limit of their own and for all. sandbox/main.go has them too.
 defaultActionTimeout: 600
 maximumActionTimeout: 3600
@@ -14,6 +16,12 @@ server:
   # A long compile says nothing until it ends. This keeps its call from looking dead to Fly's proxy
   # (idle_timeout in fly.toml).
   executeKeepaliveAfterSeconds: 20
+  # Per-client call counters and latency histograms, labelled by the x-grotz-client header.
+  grpcMetrics:
+    enabled: true
+    provideLatencyHistograms: true
+    labelsToReport:
+      - x-grotz-client
 backplane:
   redisUri: redis://127.0.0.1:6379
   queues:
