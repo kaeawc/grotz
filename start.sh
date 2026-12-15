@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs Redis, Buildfarm and the proxy, each as its own user, and stops them in an order that keeps
+# Runs Valkey, Buildfarm and the proxy, each as its own user, and stops them in an order that keeps
 # the cache. `proxy listen` starts this in a network namespace that nothing outside can reach.
 set -euo pipefail
 
@@ -17,7 +17,7 @@ run() {
   if [[ -n $history_fd ]]; then exec {history_fd}>&-; fi
   exec env -i PATH="$PATH" LANG=C.UTF-8 setpriv --reuid "$user" --regid "$user" --clear-groups "$@"
 }
-redis() { timeout 60 redis-cli -h 127.0.0.1 "$@"; }
+redis() { timeout 60 valkey-cli -h 127.0.0.1 "$@"; }
 
 # /data/clean is there only after an orderly stop, and names the image that wrote the cache.
 # Without it, start empty:
@@ -46,8 +46,8 @@ rm -rf /data/worker/shard
 install -d -o redis -g redis -m 700 /data/redis
 install -d -o buildfarm -g buildfarm -m 755 /data/worker
 
-# Redis saves once, on an orderly stop (below). Losing an entry is a miss.
-run redis --bounding-set=-all --no-new-privs redis-server --bind 127.0.0.1 --dir /data/redis \
+# Valkey saves once, on an orderly stop (below). Losing an entry is a miss.
+run redis --bounding-set=-all --no-new-privs valkey-server --bind 127.0.0.1 --dir /data/redis \
   --save '' --appendonly no --maxmemory 512mb --maxmemory-policy volatile-lru &
 redis_pid=$!
 # Seconds. Whatever hangs, the machine must not stay awake for it.
@@ -55,7 +55,7 @@ start_limit=300
 stop_limit=100 # less than kill_timeout in fly.toml
 until [[ $(redis ping 2>&1) == PONG ]]; do
   if [[ ! -d /proc/$redis_pid || $SECONDS -ge $start_limit ]]; then
-    echo "start: Redis doesn't answer, so the next start is empty"
+    echo "start: Valkey doesn't answer, so the next start is empty"
     exit 1
   fi
   sleep 0.05
@@ -72,8 +72,8 @@ save() {
   while pkill -"$end_buildfarm" -U buildfarm; do sleep 0.5; done
   # Keep only results. What was queued or running belongs to builds that are gone, and the worker
   # lists its files again when it starts.
-  redis --scan | { grep -v '^ActionCache:' || true; } | xargs -r -d '\n' redis-cli -h 127.0.0.1 unlink | tail -1
-  # Redis gives the dump its name when it is whole, so without the old one, its being there says that
+  redis --scan | { grep -v '^ActionCache:' || true; } | xargs -r -d '\n' valkey-cli -h 127.0.0.1 unlink | tail -1
+  # Valkey gives the dump its name when it is whole, so without the old one, its being there says that
   # this save worked.
   rm -f /data/redis/dump.rdb
   redis shutdown save

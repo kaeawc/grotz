@@ -1,5 +1,5 @@
 // Command sandbox runs one build action where it can't harm the machine around it: as another user,
-// with no network, no view of other processes, and no files of Redis, Buildfarm or other actions.
+// with no network, no view of other processes, and no files of Valkey, Buildfarm or other actions.
 //
 // It is setuid root, because Buildfarm's worker isn't root: the worker follows symbolic links when
 // it uploads an action's outputs, so whatever the worker can read, an action can fetch. It must be
@@ -307,7 +307,7 @@ func runAction(dir, cwd string, command []string) (int, error) {
 	if err := os.Chdir(cwd); err != nil { // the same path, now in the new view
 		return 0, err
 	}
-	// If memory runs out, the kernel should end an action and not Redis or Buildfarm.
+	// If memory runs out, the kernel should end an action and not Valkey or Buildfarm.
 	if err := os.WriteFile("/proc/self/oom_score_adj", []byte("1000"), 0); err != nil {
 		return 0, err
 	}

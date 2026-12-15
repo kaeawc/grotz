@@ -47,7 +47,7 @@ int main() {
   check(!opens("/usr/local/bin/sandbox", O_RDONLY), "can't read the setuid program");
   check(mount("none", "/tmp", "tmpfs", 0, nullptr) != 0, "can't mount");
 
-  check(!connects("127.0.0.1", 6379), "can't reach Redis");
+  check(!connects("127.0.0.1", 6379), "can't reach Valkey");
   check(!connects("127.0.0.1", 8980), "can't reach the server");
   check(!connects("127.0.0.1", 8981), "can't reach the worker");
   check(!connects("127.0.0.1", 8080), "can't reach the proxy");
@@ -55,7 +55,7 @@ int main() {
   check(socket(AF_VSOCK, SOCK_STREAM, 0) < 0, "can't open a socket to the virtual machine's host");
   check(syscall(SYS_io_uring_setup, 0, nullptr) < 0 && errno == ENOSYS, "can't use io_uring");
 
-  check(!fs::exists("/data/redis"), "can't see Redis's files");
+  check(!fs::exists("/data/redis"), "can't see Valkey's files");
   check(!fs::exists("/data/clean"), "can't see the rest of the volume");
   check(!fs::exists("/.fly/api"), "can't see Fly's API socket");
   check(!opens("/data/worker/cache/planted", O_WRONLY | O_CREAT), "can't add to the cache");

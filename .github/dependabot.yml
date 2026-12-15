@@ -7,9 +7,9 @@ updates:
     cooldown:
       default-days: 7
     ignore:
-      # 7.2 is the last Redis under the BSD license.
-      - dependency-name: redis
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # A new major version can save a dump that older ones refuse, which empties the cache on rollback.
+      - dependency-name: valkey/valkey
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
