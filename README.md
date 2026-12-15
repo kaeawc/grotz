@@ -236,6 +236,16 @@ with the Mac busy (load average 50 to 100):
 With `--jobs=80 --remote_download_minimal` and the `linux_arm64` platform and `ubuntu_gcc_arm64` toolchain.
 Memory is without the file cache. On Fly, add the time the machine itself needs to start.
 
+### Measure your own
+
+`test/measure.sh [--config fly] CHECKOUT [LEAF_SOURCE_FILE]` times a cold build (nothing in Bazel's output
+base, the remote cache still used), a build with nothing changed and a build after one line of the leaf
+file changed, and prints a row for the table below. It restores the file. Run it after a build of the same
+commit has filled the cache. `--dry-run` prints the commands.
+
+| repo | date | cold | no-op | one-line | critical path | remote actions / cache hits |
+| --- | --- | --- | --- | --- | --- | --- |
+
 ## Run it here
 
 ```bash
