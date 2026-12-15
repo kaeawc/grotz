@@ -250,4 +250,4 @@ test/evicted.sh grotz                      # the same; an input the cache drops 
 
 ## License
 
-MIT or Apache-2.0, at your option.
+[FSL-1.1-ALv2](LICENSE-FSL.md), the Functional Source License: the source is available, and no competing commercial service is allowed for two years, after which each release becomes Apache-2.0.
