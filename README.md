@@ -274,7 +274,8 @@ Memory is without the file cache. On Fly the machine's start is included in the 
 `test/measure.sh [--config fly] CHECKOUT [LEAF_SOURCE_FILE]` times a cold build (nothing in Bazel's output
 base, the remote cache still used), a build with nothing changed and a build after one line of the leaf
 file changed, and prints a row for the table below. It restores the file. Run it after a build of the same
-commit has filled the cache. `--dry-run` prints the commands.
+commit has filled the cache. `--dry-run` prints the commands. Projects that name their grotz config `rbe`
+(rust-build, mek, waaagh) need `--config rbe`.
 
 | repo | date | cold | no-op | one-line | critical path | remote actions / cache hits |
 | --- | --- | --- | --- | --- | --- | --- |
