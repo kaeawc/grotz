@@ -35,11 +35,12 @@ COPY buildfarm.yml /etc/buildfarm.yml
 COPY buildfarm-executor.yml.in /etc/buildfarm-executor.yml.in
 COPY --chmod=755 start.sh /usr/local/bin/start
 COPY --chmod=755 start-executor.sh /usr/local/bin/start-executor
+COPY --chmod=755 entrypoint.sh /usr/local/bin/entrypoint
 # Names all that can change a result: the installed packages, Buildfarm, its settings and the sandbox.
 # start.sh empties the cache when it changes.
 RUN sha256sum /var/lib/dpkg/status /app/build_buildfarm/*worker_deploy.jar /opt/buildfarm-server.jar \
   /etc/buildfarm.yml /usr/local/bin/sandbox > /etc/image-id
 ENV IDLE_MINUTES=10
 EXPOSE 8080
-ENTRYPOINT ["/usr/local/bin/proxy", "listen", "/usr/local/bin/start"]
+ENTRYPOINT ["/usr/local/bin/entrypoint"]
 CMD []

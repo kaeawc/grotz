@@ -1,11 +1,10 @@
 #!/bin/bash
 # Runs Valkey, Buildfarm and the proxy, each as its own user, and stops them in an order that keeps
 # the cache. `proxy listen` starts this in a network namespace that nothing outside can reach.
-# ROLE=executor runs start-executor instead: an execution-only worker on a second machine (#29, #37).
+# The executor role (#29, #37) is dispatched by entrypoint.sh, before that namespace.
 set -euo pipefail
 
-if [[ ${ROLE:-main} == executor ]]; then exec /usr/local/bin/start-executor; fi
-if [[ ${ROLE:-main} != main ]]; then echo "start: ROLE must be main or executor" >&2; exit 1; fi
+if [[ ${ROLE:-main} != main ]]; then echo "start: ROLE must be main here; the executor is entrypoint.sh's" >&2; exit 1; fi
 
 # HISTORY_FD and HISTORY_PID are there when DATABASE_URL is: the pipe to `proxy history`, which
 # `proxy listen` started outside the namespace (proxy/history.go). Only `proxy serve` writes to it.
