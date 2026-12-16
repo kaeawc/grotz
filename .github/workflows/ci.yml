@@ -69,5 +69,8 @@ jobs:
       - name: A CAS-only worker and an execution-only worker
         run: test/executor.sh grotz
         timeout-minutes: 10
+      - name: The executor role over the private link
+        run: test/executor-role.sh grotz
+        timeout-minutes: 15
       - if: always()
         run: docker logs --tail 200 grotz

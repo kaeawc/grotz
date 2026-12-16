@@ -1,0 +1,49 @@
+# The executor's Buildfarm worker settings (#29, #37). start-executor.sh fills in the names.
+# Everything else keeps its default:
+# https://github.com/buildfarm/buildfarm/blob/2.18.1/_site/docs/configuration/configuration.md
+prometheusPort: 9090
+# Seconds, for actions without a limit of their own and for all. The same as the main machine's.
+defaultActionTimeout: 600
+maximumActionTimeout: 3600
+server:
+  name: shard
+  publicName: @MAIN_HOST@:8980
+backplane:
+  redisUri: redis://@MAIN_HOST@:6379
+  queues:
+    - name: cpu
+      allowUnmatched: true
+      properties:
+        - name: min-cores
+          value: "*"
+        - name: max-cores
+          value: "*"
+worker:
+  publicName: @EXECUTOR_NAME@:8982
+  port: 8982
+  root: /data/worker
+  executeStageWidth: @EXECUTE_WIDTH@
+  inputFetchStageWidth: @INPUT_FETCH_WIDTH@
+  reportResultStageWidth: 4
+  # No CAS of its own for others: the main worker has the authoritative cache.
+  capabilities:
+    cas: false
+    execution: true
+  dequeueMatchSettings:
+    allowUnmatched: true
+  storages:
+    # A read-through cache of what this executor fetched, in front of the main worker's CAS.
+    - type: FILESYSTEM
+      path: cache
+      maxSizeBytes: 10737418240
+    - type: GRPC
+      target: @MAIN_HOST@:8981
+  executionPolicies:
+    - name: ""
+      prioritized: true
+      executionWrapper:
+        path: /usr/local/bin/sandbox
+  sandboxSettings:
+    alwaysUseCgroups: false
+  allowBringYourOwnContainer: false
+  persistentWorkerActionMnemonicAllowlist: []

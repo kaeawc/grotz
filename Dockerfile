@@ -32,7 +32,9 @@ RUN ! ldd -r /usr/local/bin/valkey-server /usr/local/bin/valkey-cli 2>&1 | grep 
 COPY --from=tools /out/proxy /usr/local/bin/proxy
 COPY --from=tools --chown=root:buildfarm --chmod=4750 /out/sandbox /usr/local/bin/sandbox
 COPY buildfarm.yml /etc/buildfarm.yml
+COPY buildfarm-executor.yml.in /etc/buildfarm-executor.yml.in
 COPY --chmod=755 start.sh /usr/local/bin/start
+COPY --chmod=755 start-executor.sh /usr/local/bin/start-executor
 # Names all that can change a result: the installed packages, Buildfarm, its settings and the sandbox.
 # start.sh empties the cache when it changes.
 RUN sha256sum /var/lib/dpkg/status /app/build_buildfarm/*worker_deploy.jar /opt/buildfarm-server.jar \

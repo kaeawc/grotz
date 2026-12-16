@@ -93,6 +93,15 @@ func listen(command []string) error {
 	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, fd, syscall.F_SETFD, 0); errno != 0 {
 		return os.NewSyscallError("fcntl", errno) // it must survive the exec below
 	}
+	// The private listeners, if any, are made here too: the machine's private address is only
+	// visible before the namespace change (private.go).
+	var private []privateListener
+	if ports := os.Getenv("PRIVATE_PORTS"); ports != "" {
+		var err error
+		if private, err = openPrivate(strings.Split(ports, ",")); err != nil {
+			return err
+		}
+	}
 	// Only this thread changes namespace, and it is the one that becomes the command.
 	runtime.LockOSThread()
 	if err := syscall.Unshare(syscall.CLONE_NEWNET); err != nil {
@@ -102,6 +111,15 @@ func listen(command []string) error {
 		return err
 	}
 	environment = append(environment, "LISTENER_FD="+strconv.Itoa(int(fd)))
+	if len(private) > 0 {
+		var fds []string
+		for _, listener := range private {
+			fds = append(fds, listener.port+"="+strconv.Itoa(int(listener.file.Fd())))
+		}
+		environment = append(environment,
+			privateFdsEnv+"="+strings.Join(fds, ","),
+			privateAllowEnv+"="+os.Getenv(privateAllowEnv))
+	}
 	return os.NewSyscallError("exec", syscall.Exec(command[0], command, environment))
 }
 
@@ -186,6 +204,24 @@ func serve() error {
 				os.Exit(0)
 			}()
 		}
+	}
+
+	// The private link's listeners, made before the namespace change (private.go).
+	networks := parseAllow(os.Getenv(privateAllowEnv))
+	for _, spec := range strings.Split(os.Getenv(privateFdsEnv), ",") {
+		if spec == "" {
+			continue
+		}
+		port, fd, ok := strings.Cut(spec, "=")
+		number, err := strconv.Atoi(fd)
+		if !ok || err != nil {
+			return errors.New("PRIVATE_FDS is malformed")
+		}
+		listener, err := net.FileListener(os.NewFile(uintptr(number), "private-"+port))
+		if err != nil {
+			return err
+		}
+		go servePrivate(listener, port, networks)
 	}
 
 	cleartextHTTP2 := new(http.Protocols)

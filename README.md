@@ -264,6 +264,18 @@ of other processes, Valkey or the key, and its own `/tmp`. Not isolated:
 
 To change the key, import a new one with the line above, without `--stage`.
 
+### A second machine
+
+`ROLE=executor` runs an execution-only worker on another machine, using this one's server, Valkey and
+CAS. The main machine's proxy opens a few extra ports on its private (6PN) address and forwards each
+connection to the same port on loopback inside, where the service listens: `PRIVATE_PORTS=8980,8981,6379`
+(server, worker CAS and Valkey), and only addresses in `PRIVATE_ALLOW` (IPs or CIDRs) are let in; every
+other connection is closed. The executor reaches them by the main machine's private name
+(`<app>.internal`), and its own worker address is given back as `EXECUTOR_NAME`. It refuses to start
+unless `MAIN_IMAGE_ID` matches its own image id, since actions don't name the compiler. The executor
+runs its worker outside the network namespace (it must reach this machine), but each action still runs
+in the sandbox's own namespaces, which have no network. `test/executor-role.sh` runs both roles locally.
+
 ## Against BuildBuddy
 
 - No results pages and no CI runner. Leave out the `--bes_*` flags.
@@ -344,6 +356,7 @@ test/smoke.sh grpc://localhost:8080        # on an ARM machine: ... arm64
 test/stops.sh grotz                        # the same; stops and restarts a container of its own
 test/evicted.sh grotz                      # the same; an input the cache drops before its action runs
 test/executor.sh grotz                     # the same; a CAS-only worker and an execution-only worker
+test/executor-role.sh grotz                # the same; ROLE=executor on its own machine, over the private link
 ```
 
 ## License
