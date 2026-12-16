@@ -7,9 +7,10 @@
 set -euo pipefail
 
 # The same image must run on both machines: actions don't name the compiler, so a result from
-# another image could be wrong (#29 workstream 5).
+# another image could be wrong (#29 workstream 5). MAIN_IMAGE_ID is sha256sum of the main machine's
+# /etc/image-id.
 [[ -n ${MAIN_IMAGE_ID:-} ]] || { echo "start-executor: MAIN_IMAGE_ID must be set" >&2; exit 1; }
-if [[ $(cat /etc/image-id) != "$MAIN_IMAGE_ID" ]]; then
+if [[ $(sha256sum /etc/image-id | cut -d' ' -f1) != "$MAIN_IMAGE_ID" ]]; then
   echo "start-executor: this image differs from the main machine's; refusing to run" >&2
   exit 1
 fi
