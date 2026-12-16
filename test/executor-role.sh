@@ -76,7 +76,7 @@ remote() {
   local base=$1 cmd=$2
   shift 2
   (cd "$project" && bazel --output_base="$work/$base" "$cmd" --config="$arch" \
-    --remote_executor="grpc://localhost:$port" "$@")
+    --remote_executor="grpc://localhost:$port" --remote_header="x-grotz-key=$key" "$@")
 }
 
 remote base1 test //:greeting_test > "$work/t1.log" 2>&1 || { cat "$work/t1.log" >&2; fail "the first build failed"; }
