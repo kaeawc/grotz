@@ -52,7 +52,7 @@ docker run --detach --name "$main" --privileged --network "$net" --tmpfs /data:s
   --env PRIVATE_PORTS=8980,8981,6379 --env PRIVATE_ALLOW="$subnet" --env PRIVATE_BIND=0.0.0.0 \
   --publish "127.0.0.1:$port:8080" --stop-timeout 120 "$image" > /dev/null
 log "$main" '^start: ready'
-image_id=$(docker exec "$main" cat /etc/image-id)
+image_id=$(docker exec "$main" sha256sum /etc/image-id | cut -d' ' -f1)
 # The executor: no cache of its own that matters, and it reaches the main machine by name.
 docker run --detach --name "$executor" --privileged --network "$net" --tmpfs /data:size=1g \
   --env ROLE=executor --env MAIN_HOST="$main" --env EXECUTOR_NAME="$executor" \
