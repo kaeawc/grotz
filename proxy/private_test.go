@@ -81,10 +81,9 @@ func TestPrivateRefusesOthers(t *testing.T) {
 	defer connection.Close()
 	_ = connection.SetDeadline(time.Now().Add(5 * time.Second))
 	_, _ = connection.Write([]byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n"))
-	answer, err := io.ReadAll(connection)
-	if err != nil {
-		t.Errorf("read: %v", err)
-	}
+	// Closing with the request unread resets the connection, so the read may fail: what matters
+	// is that nothing came back.
+	answer, _ := io.ReadAll(connection)
 	if len(answer) != 0 {
 		t.Errorf("got %q, want nothing", answer)
 	}

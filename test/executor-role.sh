@@ -47,13 +47,14 @@ fail() {
 
 docker network create --subnet "$subnet" "$net" > /dev/null 2> /dev/null || true
 # The main machine. The private link listens on every address of this test network, and allows it.
-docker run --detach --name "$main" --privileged --network "$net" --env "GROTZ_KEY=$key" \
+docker run --detach --name "$main" --privileged --network "$net" --tmpfs /data:size=2g \
+  --env "GROTZ_KEY=$key" \
   --env PRIVATE_PORTS=8980,8981,6379 --env PRIVATE_ALLOW="$subnet" --env PRIVATE_BIND=0.0.0.0 \
   --publish "127.0.0.1:$port:8080" --stop-timeout 120 "$image" > /dev/null
 log "$main" '^start: ready'
 image_id=$(docker exec "$main" cat /etc/image-id)
 # The executor: no cache of its own that matters, and it reaches the main machine by name.
-docker run --detach --name "$executor" --privileged --network "$net" \
+docker run --detach --name "$executor" --privileged --network "$net" --tmpfs /data:size=1g \
   --env ROLE=executor --env MAIN_HOST="$main" --env EXECUTOR_NAME="$executor" \
   --env MAIN_IMAGE_ID="$image_id" "$image" > /dev/null
 log "$executor" 'initialized'
@@ -75,7 +76,7 @@ remote() {
   local base=$1 cmd=$2
   shift 2
   (cd "$project" && bazel --output_base="$work/$base" "$cmd" --config="$arch" \
-    --remote_executor="grpc://localhost:$port" "$@")
+    --remote_executor="grpc://localhost:$port" --remote_header="x-grotz-key=$key" "$@")
 }
 
 remote base1 test //:greeting_test > "$work/t1.log" 2>&1 || { cat "$work/t1.log" >&2; fail "the first build failed"; }
