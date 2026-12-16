@@ -1,0 +1,24 @@
+# The executor machine of the #29/#37 trial: an execution-only Buildfarm worker that uses the main
+# machine's server, Valkey and CAS over the private link (README, "A second machine"). It has no
+# volume: its FILESYSTEM cache is only a read-through in front of the main worker's CAS.
+app = "REPLACED_BY_THE_DEPLOY_SCRIPT"
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = 120
+
+[env]
+  ROLE = "executor"
+  # Filled in by phase2-trial.sh: the main machine's private name, this machine's, and the image id.
+  MAIN_HOST = "REPLACED_BY_THE_DEPLOY_SCRIPT"
+  EXECUTOR_NAME = "REPLACED_BY_THE_DEPLOY_SCRIPT"
+  MAIN_IMAGE_ID = "REPLACED_BY_THE_DEPLOY_SCRIPT"
+
+[[vm]]
+  size = "performance-16x"
+  memory = "32gb"
+
+[deploy]
+  strategy = "immediate"
+
+[[restart]]
+  policy = "no"
