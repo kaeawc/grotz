@@ -274,7 +274,7 @@ other connection is closed. The executor reaches them by the main machine's priv
 (`<app>.internal`), and its own worker address is given back as `EXECUTOR_NAME`. The main worker is
 registered in Valkey as `127.0.0.1:8981`, the name Buildfarm gives the executor for writing outputs
 back, so on the executor `proxy forward` sends that address to the main machine's `8981`. Its cache
-(`CACHE_BYTES`, 10 GB) is on a 20 GB volume and emptied at every start, and it refuses to start
+(`CACHE_BYTES`, 30 GB) is on a 40 GB volume and kept only across orderly stops, and it refuses to start
 unless the cache and `EXEC_SPACE_BYTES` (4 GB) for actions fit in `/data`. It refuses to start
 unless `MAIN_IMAGE_ID` matches its own image id, since actions don't name the compiler. The executor
 runs its worker outside the network namespace (it must reach this machine), but each action still runs

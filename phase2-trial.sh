@@ -34,8 +34,12 @@ create() {
     fly machine list --app "$app" --json | jq -r '.[].id' | while read -r old; do
       fly machine destroy "$old" --app "$app" --force > /dev/null
     done
-    fly volumes create executor_data --app "$app" --region iad --size 20 --yes > /dev/null
+    fly volumes create executor_data --app "$app" --region iad --size 40 --yes > /dev/null
   fi
+  # A volume made smaller before: grow it (the machine's next start grows its file system).
+  local volume size
+  read -r volume size < <(fly volumes list --app "$app" --json | jq -r '.[] | select(.name == "executor_data") | "\(.id) \(.size_gb)"')
+  if ((size < 40)); then fly volumes extend "$volume" --app "$app" --size 40 --yes > /dev/null; fi
   machine=$(main_machine)
   # The main machine sleeps when nobody builds; ssh needs it awake.
   fly machine start "$machine" --app "$(main_app)" > /dev/null 2>&1 || true
