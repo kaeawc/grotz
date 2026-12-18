@@ -50,8 +50,10 @@ func main() {
 		err = serve()
 	case len(os.Args) == 2 && os.Args[1] == "history":
 		err = history()
+	case len(os.Args) == 4 && os.Args[1] == "forward":
+		err = forward(os.Args[2], os.Args[3])
 	default:
-		err = errors.New("usage: proxy listen COMMAND... | proxy serve | proxy history")
+		err = errors.New("usage: proxy listen COMMAND... | proxy serve | proxy history | proxy forward LISTEN TARGET")
 	}
 	if err != nil {
 		log.Fatal(err)

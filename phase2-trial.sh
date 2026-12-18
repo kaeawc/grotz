@@ -30,11 +30,23 @@ create() {
     fly apps create "$app" --org personal > /dev/null
   fi
   machine=$(main_machine)
+  # The main machine sleeps when nobody builds; ssh needs it awake.
+  fly machine start "$machine" --app "$(main_app)" > /dev/null 2>&1 || true
+  fly machine wait "$machine" --app "$(main_app)" --state started --wait-timeout 2m > /dev/null \
+    || die "the main machine did not start"
   # The image id of what the main machine runs: the executor must run exactly it.
-  image_id=$(fly ssh console --app "$(main_app)" -C 'sha256sum /etc/image-id | cut -d" " -f1' 2> /dev/null | tail -1)
+  # ssh can refuse for a while after the machine reports started; retry, and don't let set -e
+  # end the script without saying why.
+  image_id=
+  for _ in {1..12}; do
+    image_id=$(fly ssh console --app "$(main_app)" -C 'sha256sum /etc/image-id' 2> /dev/null \
+      | grep -oE '^[0-9a-f]{64}' | tail -1 || true)
+    [[ -n $image_id ]] && break
+    sleep 5
+  done
   [[ -n $image_id ]] || die "could not read the main machine's image id"
   echo "$image_id" > "$state/image-id"
-  sed -e "s|REPLACED_BY_THE_DEPLOY_SCRIPT|$app|" fly-executor.toml.in > fly-executor.generated.toml
+  sed -e "s|^app = \"REPLACED_BY_THE_DEPLOY_SCRIPT\"|app = \"$app\"|" fly-executor.toml.in > fly-executor.generated.toml
   # MAIN_HOST and EXECUTOR_NAME are private DNS names; the image id is this deploy's.
   python3 - fly-executor.generated.toml "$app" "$(main_app)" "$image_id" <<'PY'
 import sys
@@ -45,7 +57,12 @@ s = s.replace('EXECUTOR_NAME = "REPLACED_BY_THE_DEPLOY_SCRIPT"', 'EXECUTOR_NAME 
 s = s.replace('MAIN_IMAGE_ID = "REPLACED_BY_THE_DEPLOY_SCRIPT"', 'MAIN_IMAGE_ID = "%s"' % image)
 open(path, 'w').write(s)
 PY
-  fly deploy --app "$app" --config fly-executor.generated.toml --yes
+  # Run the main machine's own image: a separate build hashes to another image id (the dpkg
+  # status and jars differ), and the executor would refuse to start.
+  local image
+  image=$(fly machine list --app "$(main_app)" --json | jq -r '.[0].config.image')
+  [[ -n $image && $image != null ]] || die "could not read the main machine's image"
+  fly deploy --app "$app" --config fly-executor.generated.toml --image "$image" --yes
   # The executor's private address, so that only it can reach the main machine's services.
   local address
   for _ in {1..60}; do
@@ -57,6 +74,11 @@ PY
   echo "$address" > "$state/executor-ip"
   fly machine update "$machine" --app "$(main_app)" --yes \
     --env "PRIVATE_PORTS=8980,8981,6379" --env "PRIVATE_ALLOW=$address" > /dev/null
+  # A deploy leaves a stopped executor stopped, and one that started before the link opened may
+  # have given up: start it now that the main machine lets it in.
+  local executor
+  executor=$(fly machine list --app "$app" --json | jq -r '.[0].id')
+  fly machine start "$executor" --app "$app" > /dev/null 2>&1 || fly machine restart "$executor" --app "$app" > /dev/null
   echo "executor $app at $address; main machine $machine updated"
 }
 

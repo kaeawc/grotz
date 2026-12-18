@@ -21,4 +21,4 @@ kill_timeout = 120
   strategy = "immediate"
 
 [[restart]]
-  policy = "no"
+  policy = "never"

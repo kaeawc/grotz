@@ -25,11 +25,25 @@ sed -e "s|@EXECUTOR_NAME@|$EXECUTOR_NAME|g" \
   -e "s|@INPUT_FETCH_WIDTH@|${INPUT_FETCH_WIDTH:-8}|g" \
   /etc/buildfarm-executor.yml.in > /etc/buildfarm-executor.yml
 
+# Buildfarm finds the CAS worker to write outputs to, and where blobs are, by the name the main
+# worker registered in Valkey: 127.0.0.1:8981, which is right only inside the main machine's
+# namespace. Here that address forwards to the main machine's private link, so the same name works.
+# It outlives the exec below and ends with the machine.
+env -i PATH="$PATH" setpriv --reuid 65534 --regid 65534 --clear-groups --bounding-set=-all \
+  --no-new-privs /usr/local/bin/proxy forward 127.0.0.1:8981 "$MAIN_HOST:8981" &
+for _ in {1..100}; do
+  (: < /dev/tcp/127.0.0.1/8981) 2> /dev/null && break
+  sleep 0.05
+done
+(: < /dev/tcp/127.0.0.1/8981) 2> /dev/null || { echo "start-executor: the forward to $MAIN_HOST:8981 did not start" >&2; exit 1; }
+
 # In the machine's own network namespace, unlike the main role: the worker must reach the main
 # machine. Each action still runs in the sandbox's own namespaces (no network), so this does not
 # give an action the network.
 java=(java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:+ExitOnOutOfMemoryError -Xmx24g)
+# No --bounding-set=-all or --no-new-privs, as in start.sh: the worker starts the sandbox, which is
+# setuid root and needs its capabilities to set up each action.
 exec env -i PATH="$PATH" LANG=C.UTF-8 setpriv --reuid buildfarm --regid buildfarm --clear-groups \
-  --bounding-set=-all "${java[@]}" \
+  "${java[@]}" \
   -jar /app/build_buildfarm/buildfarm-shard-worker_deploy.jar /etc/buildfarm-executor.yml \
   --prometheus_port=9090
