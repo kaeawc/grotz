@@ -17,18 +17,30 @@ fi
 [[ -n ${EXECUTOR_NAME:-} ]] || { echo "start-executor: EXECUTOR_NAME (this machine's private name) must be set" >&2; exit 1; }
 [[ -n ${MAIN_HOST:-} ]] || { echo "start-executor: MAIN_HOST (the main machine's private name) must be set" >&2; exit 1; }
 
-# /data is a volume, so the cache would outlive this start. Start it empty: a file cut short by a
-# crash would pass for whole, and a cache from another image could hold results for another compiler.
-# It is only a read-through in front of the main worker's CAS, so nothing is lost.
-rm -rf /data/worker
+# /data is a volume, so the cache outlives a stop. Keep it only after an orderly stop by this image,
+# as start.sh does for the main machine: /data/clean is written then and names the image. Without it,
+# start empty: a file cut short by a crash would pass for whole (Buildfarm doesn't check what it
+# stored), and another image can have another compiler. The cache is only a read-through in front
+# of the main worker's CAS, so emptying it loses nothing but time.
+image=$(cat /etc/image-id)
+if [[ -f /data/clean && $(cat /data/clean) == "$image" ]]; then
+  echo "start-executor: kept the cache of the last orderly stop"
+else
+  echo "start-executor: no orderly stop by this image before this, so the cache starts empty"
+  rm -rf /data/worker
+fi
+rm -f /data/clean
+sync -f /data
+rm -rf /data/worker/shard # what interrupted actions left
 install -d -o buildfarm -g buildfarm -m 755 /data/worker
 # The cache and the actions' working files must fit, or the worker takes actions and fails each
-# one with "No space left on device" (Buildfarm doesn't give them back to the queue).
+# one with "No space left on device" (Buildfarm doesn't give them back to the queue). /data holds
+# nothing else, so its size is what counts, whatever the kept cache already uses.
 cache_bytes=${CACHE_BYTES:-10737418240}
 exec_bytes=${EXEC_SPACE_BYTES:-4294967296}
-available=$(df --output=avail -B1 /data | tail -1)
-if ((available < cache_bytes + exec_bytes)); then
-  echo "start-executor: /data has $available bytes free; the cache ($cache_bytes) and room for actions ($exec_bytes) need more" >&2
+size=$(df --output=size -B1 /data | tail -1)
+if ((size < cache_bytes + exec_bytes)); then
+  echo "start-executor: /data holds $size bytes; the cache ($cache_bytes) and room for actions ($exec_bytes) need more" >&2
   exit 1
 fi
 # Built here, from the template: the names differ per machine.
@@ -57,7 +69,31 @@ done
 java=(java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:+ExitOnOutOfMemoryError -Xmx24g)
 # No --bounding-set=-all or --no-new-privs, as in start.sh: the worker starts the sandbox, which is
 # setuid root and needs its capabilities to set up each action.
-exec env -i PATH="$PATH" LANG=C.UTF-8 setpriv --reuid buildfarm --regid buildfarm --clear-groups \
+env -i PATH="$PATH" LANG=C.UTF-8 setpriv --reuid buildfarm --regid buildfarm --clear-groups \
   "${java[@]}" \
   -jar /app/build_buildfarm/buildfarm-shard-worker_deploy.jar /etc/buildfarm-executor.yml \
-  --prometheus_port=9090
+  --prometheus_port=9090 &
+worker=$!
+
+# On TERM (a stop or a deploy), end the worker and, if it ended in time, mark the cache whole. A
+# worker told to stop while it starts waits for ever, and has nothing to keep yet: until its metrics
+# port is open (it opens it once it has listed its cache), kill it. 100 s is less than kill_timeout.
+stop() {
+  trap '' TERM INT
+  local signal=KILL limit=$((SECONDS + 100))
+  if (: < /dev/tcp/127.0.0.1/9090) 2> /dev/null; then signal=TERM; fi
+  kill -"$signal" "$worker" 2> /dev/null || true
+  while kill -0 "$worker" 2> /dev/null && ((SECONDS < limit)); do sleep 0.2; done
+  if kill -0 "$worker" 2> /dev/null; then
+    kill -KILL "$worker" 2> /dev/null || true
+    echo "start-executor: the worker did not stop in 100 s, so the next start is empty"
+  elif [[ $signal == TERM ]]; then
+    sync -f /data && echo "$image" > /data/clean && sync -f /data
+    echo "start-executor: stopped, cache kept"
+  fi
+  exit 0
+}
+trap stop TERM INT
+# The worker ending by itself is a failure: no marker.
+wait "$worker"
+exit $?
