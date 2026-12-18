@@ -35,7 +35,7 @@ worker:
     # A read-through cache of what this executor fetched, in front of the main worker's CAS.
     - type: FILESYSTEM
       path: cache
-      maxSizeBytes: 10737418240
+      maxSizeBytes: @CACHE_BYTES@
     - type: GRPC
       target: @MAIN_HOST@:8981
   executionPolicies:

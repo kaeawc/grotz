@@ -17,12 +17,26 @@ fi
 [[ -n ${EXECUTOR_NAME:-} ]] || { echo "start-executor: EXECUTOR_NAME (this machine's private name) must be set" >&2; exit 1; }
 [[ -n ${MAIN_HOST:-} ]] || { echo "start-executor: MAIN_HOST (the main machine's private name) must be set" >&2; exit 1; }
 
+# /data is a volume, so the cache would outlive this start. Start it empty: a file cut short by a
+# crash would pass for whole, and a cache from another image could hold results for another compiler.
+# It is only a read-through in front of the main worker's CAS, so nothing is lost.
+rm -rf /data/worker
 install -d -o buildfarm -g buildfarm -m 755 /data/worker
+# The cache and the actions' working files must fit, or the worker takes actions and fails each
+# one with "No space left on device" (Buildfarm doesn't give them back to the queue).
+cache_bytes=${CACHE_BYTES:-10737418240}
+exec_bytes=${EXEC_SPACE_BYTES:-4294967296}
+available=$(df --output=avail -B1 /data | tail -1)
+if ((available < cache_bytes + exec_bytes)); then
+  echo "start-executor: /data has $available bytes free; the cache ($cache_bytes) and room for actions ($exec_bytes) need more" >&2
+  exit 1
+fi
 # Built here, from the template: the names differ per machine.
 sed -e "s|@EXECUTOR_NAME@|$EXECUTOR_NAME|g" \
   -e "s|@MAIN_HOST@|$MAIN_HOST|g" \
   -e "s|@EXECUTE_WIDTH@|${EXECUTE_WIDTH:-16}|g" \
   -e "s|@INPUT_FETCH_WIDTH@|${INPUT_FETCH_WIDTH:-8}|g" \
+  -e "s|@CACHE_BYTES@|$cache_bytes|g" \
   /etc/buildfarm-executor.yml.in > /etc/buildfarm-executor.yml
 
 # Buildfarm finds the CAS worker to write outputs to, and where blobs are, by the name the main

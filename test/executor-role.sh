@@ -13,13 +13,14 @@ net=grotz-role-net
 subnet=172.28.0.0/16
 main=grotz-role-main
 executor=grotz-role-executor
+small=grotz-role-small
 port=8091
 work=$(mktemp -d)
 project=$(cd "$(dirname "$0")/project" && pwd)
 key=$(openssl rand -hex 32)
 
 cleanup() {
-  for c in "$executor" "$main"; do docker rm --force "$c" > /dev/null 2>&1 || true; done
+  for c in "$small" "$executor" "$main"; do docker rm --force "$c" > /dev/null 2>&1 || true; done
   docker network rm "$net" > /dev/null 2>&1 || true
   for base in "$work"/base*; do
     if [[ -d $base ]]; then (cd "$project" && bazel --output_base="$base" shutdown) > /dev/null 2>&1 || true; fi
@@ -56,7 +57,8 @@ image_id=$(docker exec "$main" sha256sum /etc/image-id | cut -d' ' -f1)
 # The executor: no cache of its own that matters, and it reaches the main machine by name.
 docker run --detach --name "$executor" --privileged --network "$net" --tmpfs /data:size=1g \
   --env ROLE=executor --env MAIN_HOST="$main" --env EXECUTOR_NAME="$executor" \
-  --env MAIN_IMAGE_ID="$image_id" "$image" > /dev/null
+  --env MAIN_IMAGE_ID="$image_id" --env CACHE_BYTES=268435456 --env EXEC_SPACE_BYTES=268435456 \
+  "$image" > /dev/null
 log "$executor" 'initialized'
 for _ in {1..120}; do
   if [[ -n $(docker exec "$main" valkey-cli -h 127.0.0.1 hget Workers_execute "$executor:8982") ]]; then break; fi
@@ -70,6 +72,12 @@ if docker run --rm --network "$net" --env ROLE=executor --env MAIN_HOST="$main" 
   fail "an executor with another image id did not refuse"
 fi
 grep -q 'refusing' "$work/old.log" || { cat "$work/old.log" >&2; fail "an executor with another image id did not refuse"; }
+# So must one whose disk can't hold the default 10 GB cache and room for actions.
+if timeout 120 docker run --rm --name "$small" --network "$net" --tmpfs /data:size=1g --env ROLE=executor \
+  --env MAIN_HOST="$main" --env EXECUTOR_NAME=y --env MAIN_IMAGE_ID="$image_id" "$image" 2> "$work/small.log"; then
+  fail "an executor with too little disk did not refuse"
+fi
+grep -q 'need more' "$work/small.log" || { cat "$work/small.log" >&2; fail "an executor with too little disk did not refuse"; }
 
 # remote BASE COMMAND ARGS...: Bazel in test/project against the main machine.
 remote() {
@@ -116,4 +124,4 @@ docker stop --time 60 "$executor" > /dev/null
 remote base2 test //:greeting_test --action_env=GROTZ_SALT=$salt > "$work/t2.log" 2>&1 || { cat "$work/t2.log" >&2; fail "the build without the executor failed"; }
 grep -q 'remote cache hit' "$work/t2.log" || fail "the second build did not hit the remote cache"
 
-echo "ok: executor registered, old image refused, actions ran and wrote through, results kept without the executor"
+echo "ok: executor registered, old image and small disk refused, actions ran and wrote through, results kept without the executor"
