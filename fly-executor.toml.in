@@ -1,7 +1,7 @@
 # The executor machine of the #29/#37 trial: an execution-only Buildfarm worker that uses the main
 # machine's server, Valkey and CAS over the private link (README, "A second machine"). Its
-# FILESYSTEM cache is only a read-through in front of the main worker's CAS, emptied at every start,
-# but it and the actions' working files need more than the 8 GB root filesystem: a 20 GB volume
+# FILESYSTEM cache is only a read-through in front of the main worker's CAS, kept only across
+# orderly stops (start-executor.sh), but it and the actions' working files need more than the 8 GB root filesystem: a 20 GB volume
 # (phase2-trial.sh makes it) holds the 10 GB cache and leaves the rest for actions.
 app = "REPLACED_BY_THE_DEPLOY_SCRIPT"
 primary_region = "iad"
@@ -14,6 +14,8 @@ kill_timeout = 120
   MAIN_HOST = "REPLACED_BY_THE_DEPLOY_SCRIPT"
   EXECUTOR_NAME = "REPLACED_BY_THE_DEPLOY_SCRIPT"
   MAIN_IMAGE_ID = "REPLACED_BY_THE_DEPLOY_SCRIPT"
+  # The read-through cache's limit, in bytes; the volume must hold it and 4 GB more for actions.
+  CACHE_BYTES = "10737418240"
 
 [mounts]
   source = "executor_data"

@@ -14,6 +14,8 @@ subnet=172.28.0.0/16
 main=grotz-role-main
 executor=grotz-role-executor
 small=grotz-role-small
+# The executor's /data is a volume, as on Fly, so that its cache can outlive a stop.
+volume=grotz-role-executor-data
 port=8091
 work=$(mktemp -d)
 project=$(cd "$(dirname "$0")/project" && pwd)
@@ -22,6 +24,7 @@ key=$(openssl rand -hex 32)
 cleanup() {
   for c in "$small" "$executor" "$main"; do docker rm --force "$c" > /dev/null 2>&1 || true; done
   docker network rm "$net" > /dev/null 2>&1 || true
+  docker volume rm "$volume" > /dev/null 2>&1 || true
   for base in "$work"/base*; do
     if [[ -d $base ]]; then (cd "$project" && bazel --output_base="$base" shutdown) > /dev/null 2>&1 || true; fi
   done
@@ -55,7 +58,8 @@ docker run --detach --name "$main" --privileged --network "$net" --tmpfs /data:s
 log "$main" '^start: ready'
 image_id=$(docker exec "$main" sha256sum /etc/image-id | cut -d' ' -f1)
 # The executor: no cache of its own that matters, and it reaches the main machine by name.
-docker run --detach --name "$executor" --privileged --network "$net" --tmpfs /data:size=1g \
+docker volume rm "$volume" > /dev/null 2>&1 || true
+docker run --detach --name "$executor" --privileged --network "$net" --mount "type=volume,src=$volume,dst=/data" \
   --env ROLE=executor --env MAIN_HOST="$main" --env EXECUTOR_NAME="$executor" \
   --env MAIN_IMAGE_ID="$image_id" --env CACHE_BYTES=268435456 --env EXEC_SPACE_BYTES=268435456 \
   "$image" > /dev/null
@@ -120,8 +124,15 @@ fi
 [[ -n $(docker exec "$executor" find /data/worker/cache -type f -print -quit) ]] || fail "the executor cache is empty"
 
 # Stop the executor: a new output base still gets the results from the main machine.
-docker stop --time 60 "$executor" > /dev/null
+docker stop --time 120 "$executor" > /dev/null
+grep -q 'stopped, cache kept' <<< "$(docker logs "$executor" 2>&1)" ||
+  { docker logs "$executor" 2>&1 | tail -20 >&2; fail "the executor's orderly stop did not mark its cache whole"; }
 remote base2 test //:greeting_test --action_env=GROTZ_SALT=$salt > "$work/t2.log" 2>&1 || { cat "$work/t2.log" >&2; fail "the build without the executor failed"; }
 grep -q 'remote cache hit' "$work/t2.log" || fail "the second build did not hit the remote cache"
 
-echo "ok: executor registered, old image and small disk refused, actions ran and wrote through, results kept without the executor"
+# Start it again: it keeps the cache of its orderly stop.
+docker start "$executor" > /dev/null
+log "$executor" 'kept the cache of the last orderly stop'
+[[ -n $(docker exec "$executor" find /data/worker/cache -type f -print -quit) ]] || fail "the executor's kept cache is empty"
+
+echo "ok: executor registered, old image and small disk refused, actions ran and wrote through, results kept without the executor, its cache kept across an orderly stop"
