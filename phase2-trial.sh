@@ -29,6 +29,13 @@ create() {
     echo "$app" > "$state/app"
     fly apps create "$app" --org personal > /dev/null
   fi
+  # The executor's volume (fly-executor.toml.in). A machine made before it had none: replace it.
+  if [[ $(fly volumes list --app "$app" --json | jq 'map(select(.name == "executor_data")) | length') -eq 0 ]]; then
+    fly machine list --app "$app" --json | jq -r '.[].id' | while read -r old; do
+      fly machine destroy "$old" --app "$app" --force > /dev/null
+    done
+    fly volumes create executor_data --app "$app" --region iad --size 20 --yes > /dev/null
+  fi
   machine=$(main_machine)
   # The main machine sleeps when nobody builds; ssh needs it awake.
   fly machine start "$machine" --app "$(main_app)" > /dev/null 2>&1 || true
