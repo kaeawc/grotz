@@ -271,7 +271,9 @@ CAS. The main machine's proxy opens a few extra ports on its private (6PN) addre
 connection to the same port on loopback inside, where the service listens: `PRIVATE_PORTS=8980,8981,6379`
 (server, worker CAS and Valkey), and only addresses in `PRIVATE_ALLOW` (IPs or CIDRs) are let in; every
 other connection is closed. The executor reaches them by the main machine's private name
-(`<app>.internal`), and its own worker address is given back as `EXECUTOR_NAME`. It refuses to start
+(`<app>.internal`), and its own worker address is given back as `EXECUTOR_NAME`. The main worker is
+registered in Valkey as `127.0.0.1:8981`, the name Buildfarm gives the executor for writing outputs
+back, so on the executor `proxy forward` sends that address to the main machine's `8981`. It refuses to start
 unless `MAIN_IMAGE_ID` matches its own image id, since actions don't name the compiler. The executor
 runs its worker outside the network namespace (it must reach this machine), but each action still runs
 in the sandbox's own namespaces, which have no network. `test/executor-role.sh` runs both roles locally.

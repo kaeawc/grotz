@@ -79,8 +79,33 @@ remote() {
     --remote_executor="grpc://localhost:$port" --remote_header="x-grotz-key=$key" "$@")
 }
 
-remote base1 test //:greeting_test > "$work/t1.log" 2>&1 || { cat "$work/t1.log" >&2; fail "the first build failed"; }
+# executed: how many actions the executor has finished, from its worker metrics.
+executed() {
+  docker exec "$executor" bash -c 'exec 3<> /dev/tcp/127.0.0.1/9090
+    printf "GET /metrics HTTP/1.0\r\n\r\n" >&3; cat <&3' 2> /dev/null |
+    awk '/^execution_time_ms_count/ { n += $2 } END { print n + 0 }'
+}
+
+# The main worker executes too, so a build may run nothing on the executor. Build new actions
+# (a salt changes their keys) until the executor has run some: those are the ones whose outputs
+# must be written through.
+remote base1 test //:greeting_test --action_env=GROTZ_SALT=0 > "$work/t1.log" 2>&1 || { cat "$work/t1.log" >&2; fail "the first build failed"; }
 grep -q 'PASSED' "$work/t1.log" || fail "the first build did not run the test"
+salt=0
+while [[ $(executed) -eq 0 && $salt -lt 10 ]]; do
+  salt=$((salt + 1))
+  remote base1 test //:greeting_test --action_env=GROTZ_SALT=$salt > "$work/t1.log" 2>&1 ||
+    { cat "$work/t1.log" >&2; fail "build $salt failed"; }
+done
+[[ $(executed) -gt 0 ]] || fail "no action ran on the executor in 11 builds"
+# The executor finds the main worker by the name it registered in Valkey (127.0.0.1:8981); that
+# must reach the main machine from the executor too (start-executor.sh), or writes go nowhere.
+# (Read the log whole first: grep -q would end the pipe early, and pipefail call that no match.)
+executor_log=$(docker logs "$executor" 2>&1)
+if grep -q 'error uploading outputs' <<< "$executor_log"; then
+  grep -A12 'error uploading outputs' <<< "$executor_log" | tail -20 >&2
+  fail "the executor could not write its outputs to the main worker"
+fi
 # Outputs were written through to the main worker: it has cache files for them.
 [[ -n $(docker exec "$main" find /data/worker/cache -type f -print -quit) ]] || fail "the main cache is empty"
 # The executor has them in its read-through cache.
@@ -88,7 +113,7 @@ grep -q 'PASSED' "$work/t1.log" || fail "the first build did not run the test"
 
 # Stop the executor: a new output base still gets the results from the main machine.
 docker stop --time 60 "$executor" > /dev/null
-remote base2 test //:greeting_test > "$work/t2.log" 2>&1 || { cat "$work/t2.log" >&2; fail "the build without the executor failed"; }
+remote base2 test //:greeting_test --action_env=GROTZ_SALT=$salt > "$work/t2.log" 2>&1 || { cat "$work/t2.log" >&2; fail "the build without the executor failed"; }
 grep -q 'remote cache hit' "$work/t2.log" || fail "the second build did not hit the remote cache"
 
 echo "ok: executor registered, old image refused, actions ran and wrote through, results kept without the executor"
