@@ -15,16 +15,16 @@ volume and stays.
 | | | |
 | --- | --- | --- |
 | Machine, performance-16x, 32 GB | 40 h × $0.7332 | $29.33 |
-| Volume | 100 GB × $0.15 | $15.00 |
+| Volume | 145 GB × $0.15 | $21.75 |
 | Image while asleep | 1.4 GB × $0.15 | $0.21 |
 | Outgoing traffic | 10 GB × $0.02 | $0.20 |
-| | | **$44.74** |
+| | | **$51.49** |
 
-Asleep all month it is $15.21. A single build costs at least 10 minutes awake, 12 cents. History in
+Asleep all month it is $21.96. A single build costs at least 10 minutes awake, 12 cents. History in
 Neon from 13–15 December 2026: 18.8 hours awake over three active days (6.27 hours per active day;
 12.98 hours on the busiest day). Projected from that real usage, 30 days is about 188 hours awake:
-$137.92 machine + $15.00 volume + $0.21 image + ~$0.20 traffic ≈ **$153 a month** (the 40-hour table's
-total is $44.74). Per hour awake the machine is $0.7332. If something keeps it awake all month, the
+$137.92 machine + $21.75 volume + $0.21 image + ~$0.20 traffic ≈ **$160 a month** (the 40-hour table's
+total is $51.49). Per hour awake the machine is $0.7332. If something keeps it awake all month, the
 machine is 730 h × $0.7332 = $535.24, so set a spending alert.
 Anyone who knows the address can wake it for 2 minutes at a time, which is why the name below is random
 and kept secret.
@@ -313,7 +313,8 @@ The cold column ranges because the remote cache was still warming for some rows:
 413, 200 and 28 s (cache hits 650, 427 and 708 of ~1100 actions); waaagh's were 48, 24 and 29 s;
 rust-build's were 22, 22 and 21 s. mek's one-line runs were 24, 96 and 55 s under other builds on the
 same machine. On the 50 GB volume a cold mek run had failed after 1963 s at the 35 GB cache cap
-(5 targets `Internal: Error creating exec dir`, see #11); with 100 GB the cache cap is 70 GB.
+(5 targets `Internal: Error creating exec dir`, see #11); with 100 GB the cache cap was 70 GB. The
+volume is now 145 GB, so the cap is about 100 GB.
 
 From a stopped machine, time to the first accepted call was 6.0 s median (5.5–6.4 s, 3 runs): stop the
 machine, then POST `Capabilities/GetCapabilities` with the key (gRPC framing as in `test/smoke.sh`).
