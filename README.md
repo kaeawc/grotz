@@ -92,7 +92,8 @@ key for each tenant, so no tenant shares a cache with another.
 ./tenant.sh create acme           # prints the app, its URL and the lines for user.bazelrc
 ./tenant.sh show acme             # prints them again
 ./tenant.sh rotate-key acme       # a new key, which restarts the machine; prints the lines
-./tenant.sh destroy acme --yes    # removes the app and its volume
+./tenant.sh destroy acme --yes    # removes the app and its volume, and its executors
+./tenant.sh executors acme 2      # two executor machines that wake when actions queue
 ```
 
 `create` makes `grotz-<12 random hex digits>`, allocates the shared IPv4, stages `GROTZ_KEY` and runs
@@ -102,6 +103,14 @@ only if a step fails, with both blotted out. The tenant, its app and key are kep
 `$GROTZ_TENANT_DIR` (default `~/.config/grotz/tenants`), one file for each, mode 600. Set `GROTZ_FLY_ORG` to create
 apps in an organization. `--dry-run` before the subcommand prints the `fly` commands, with the key
 blotted out, and changes nothing.
+
+`executors TENANT COUNT` gives a tenant 0 to `GROTZ_MAX_EXECUTORS` (2) executor machines, each its own app
+named `grotz-exec-<12 hex digits>` with a 40 GB volume, a private flycast address and no public one (see
+"A second machine"). It creates or destroys apps to reach the count, deploys each on the image the
+tenant's machine runs, and sets that machine's `PRIVATE_PORTS`, `PRIVATE_ALLOW` and `EXECUTORS` as
+secrets, which outlive its deploys. An executor refuses to run on another image than the tenant's
+machine, so run it again after every deploy of the tenant. It reads the image id over `fly ssh`, so it
+wakes the tenant's machine, and it needs `jq`. Executor names are kept in the tenant's file.
 
 ### Who writes results
 

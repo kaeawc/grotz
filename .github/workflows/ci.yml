@@ -21,7 +21,7 @@ jobs:
         with:
           persist-credentials: false
       - run: pip install --user --no-deps actionlint-py==1.7.12.25 zizmor==1.33.1
-      - run: shellcheck start.sh test/*.sh
+      - run: shellcheck start.sh start-executor.sh tenant.sh phase2-trial.sh test/*.sh
       - run: actionlint
       - run: zizmor --offline --quiet --min-severity medium .github/workflows
 
