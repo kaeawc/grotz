@@ -16,6 +16,17 @@ if [[ $(sha256sum /etc/image-id | cut -d' ' -f1) != "$MAIN_IMAGE_ID" ]]; then
 fi
 [[ -n ${EXECUTOR_NAME:-} ]] || { echo "start-executor: EXECUTOR_NAME (this machine's private name) must be set" >&2; exit 1; }
 [[ -n ${MAIN_HOST:-} ]] || { echo "start-executor: MAIN_HOST (the main machine's private name) must be set" >&2; exit 1; }
+key=${GROTZ_KEY:-}
+[[ ${#key} -ge 32 ]] || { echo "start-executor: GROTZ_KEY (the main machine's key) must be set" >&2; exit 1; }
+
+# Answers the main machine's wake requests on port 8080 (fly-executor.toml.in), which is what starts
+# this machine, so it goes first. It ends with 0 once the worker has been idle for
+# EXECUTOR_IDLE_MINUTES, and then this stops the worker in order and the machine stops
+# (proxy/scale.go). Only the key and the idle time go to it.
+env -i PATH="$PATH" GROTZ_KEY="$key" EXECUTOR_IDLE_MINUTES="${EXECUTOR_IDLE_MINUTES:-5}" \
+  setpriv --reuid 65534 --regid 65534 --clear-groups --bounding-set=-all --no-new-privs \
+  /usr/local/bin/proxy awake &
+awake=$!
 
 # /data is a volume, so the cache outlives a stop. Keep it only after an orderly stop by this image,
 # as start.sh does for the main machine: /data/clean is written then and names the image. Without it,
@@ -94,6 +105,10 @@ stop() {
   exit 0
 }
 trap stop TERM INT
-# The worker ending by itself is a failure: no marker.
-wait "$worker"
-exit $?
+# The worker ending by itself is a failure: no marker. `proxy awake` ending with 0 is the idle stop.
+status=0
+wait -n -p ended "$worker" "$awake" || status=$?
+if [[ $ended == "$awake" && $status == 0 ]]; then stop; fi
+echo "start-executor: something ended that shouldn't have" >&2
+kill -KILL "$worker" "$awake" 2> /dev/null || true
+exit $((status == 0 ? 1 : status))

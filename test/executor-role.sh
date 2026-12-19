@@ -60,7 +60,7 @@ image_id=$(docker exec "$main" sha256sum /etc/image-id | cut -d' ' -f1)
 # The executor: no cache of its own that matters, and it reaches the main machine by name.
 docker volume rm "$volume" > /dev/null 2>&1 || true
 docker run --detach --name "$executor" --privileged --network "$net" --mount "type=volume,src=$volume,dst=/data" \
-  --env ROLE=executor --env MAIN_HOST="$main" --env EXECUTOR_NAME="$executor" \
+  --env ROLE=executor --env MAIN_HOST="$main" --env EXECUTOR_NAME="$executor" --env "GROTZ_KEY=$key" \
   --env MAIN_IMAGE_ID="$image_id" --env CACHE_BYTES=268435456 --env EXEC_SPACE_BYTES=268435456 \
   "$image" > /dev/null
 log "$executor" 'initialized'
@@ -78,7 +78,8 @@ fi
 grep -q 'refusing' "$work/old.log" || { cat "$work/old.log" >&2; fail "an executor with another image id did not refuse"; }
 # So must one whose disk can't hold the default 10 GB cache and room for actions.
 if timeout 120 docker run --rm --name "$small" --network "$net" --tmpfs /data:size=1g --env ROLE=executor \
-  --env MAIN_HOST="$main" --env EXECUTOR_NAME=y --env MAIN_IMAGE_ID="$image_id" "$image" 2> "$work/small.log"; then
+  --env MAIN_HOST="$main" --env EXECUTOR_NAME=y --env MAIN_IMAGE_ID="$image_id" --env "GROTZ_KEY=$key" \
+  "$image" 2> "$work/small.log"; then
   fail "an executor with too little disk did not refuse"
 fi
 grep -q 'need more' "$work/small.log" || { cat "$work/small.log" >&2; fail "an executor with too little disk did not refuse"; }
@@ -135,4 +136,26 @@ docker start "$executor" > /dev/null
 log "$executor" 'kept the cache of the last orderly stop'
 [[ -n $(docker exec "$executor" find /data/worker/cache -type f -print -quit) ]] || fail "the executor's kept cache is empty"
 
-echo "ok: executor registered, old image and small disk refused, actions ran and wrote through, results kept without the executor, its cache kept across an orderly stop"
+# It answers a wake request with the key, and only with it (proxy awake, which Fly's proxy starts
+# the machine for).
+wake_status() {
+  docker exec "$executor" bash -c 'exec 3<> /dev/tcp/127.0.0.1/8080
+    printf "POST /wake HTTP/1.0\r\nx-grotz-key: %s\r\n\r\n" "$1" >&3; head -1 <&3' _ "$1" | tr -d '\r'
+}
+[[ $(wake_status "$key") == *' 204 '* ]] || fail "the executor refused a wake with the key: $(wake_status "$key")"
+[[ $(wake_status "$(printf '%064d' 0)") == *' 401 '* ]] || fail "the executor took a wake with a wrong key"
+# With nothing to do, it stops itself in order, so that the machine stops.
+docker rm --force "$executor" > /dev/null
+docker run --detach --name "$executor" --privileged --network "$net" --mount "type=volume,src=$volume,dst=/data" \
+  --env ROLE=executor --env MAIN_HOST="$main" --env EXECUTOR_NAME="$executor" --env "GROTZ_KEY=$key" \
+  --env MAIN_IMAGE_ID="$image_id" --env CACHE_BYTES=268435456 --env EXEC_SPACE_BYTES=268435456 \
+  --env EXECUTOR_IDLE_MINUTES=1 "$image" > /dev/null
+[[ $(timeout 240 docker wait "$executor") == 0 ]] ||
+  { docker logs "$executor" 2>&1 | tail -20 >&2; fail "the idle executor did not stop by itself with 0"; }
+idle_log=$(docker logs "$executor" 2>&1)
+if ! grep -q 'idle for 1m0s' <<< "$idle_log" || ! grep -q 'stopped, cache kept' <<< "$idle_log"; then
+  tail -20 <<< "$idle_log" >&2
+  fail "the idle executor did not stop in order"
+fi
+
+echo "ok: executor registered, old image and small disk refused, actions ran and wrote through, results kept without the executor, its cache kept across an orderly stop, woken with the key only, stopped itself when idle"

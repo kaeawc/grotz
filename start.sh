@@ -10,14 +10,18 @@ if [[ ${ROLE:-main} != main ]]; then echo "start: ROLE must be main here; the ex
 # `proxy listen` started outside the namespace (proxy/history.go). Only `proxy serve` writes to it.
 history_fd=${HISTORY_FD:-}
 history_pid=${HISTORY_PID:-}
+# WAKE_FD is there when EXECUTORS is: the pipe to `proxy wake` (proxy/scale.go). Only `proxy serve`
+# writes to it.
+wake_fd=${WAKE_FD:-}
 
 # run USER COMMAND...: with an empty environment (this one holds the key), without the open port and
-# without the pipe to the history.
+# without the pipes to the history and to the executors.
 run() {
   local user=$1
   shift
   exec {LISTENER_FD}>&-
   if [[ -n $history_fd ]]; then exec {history_fd}>&-; fi
+  if [[ -n $wake_fd ]]; then exec {wake_fd}>&-; fi
   exec env -i PATH="$PATH" LANG=C.UTF-8 setpriv --reuid "$user" --regid "$user" --clear-groups "$@"
 }
 redis() { timeout 60 valkey-cli -h 127.0.0.1 "$@"; }
@@ -90,6 +94,8 @@ alive() {
 # The proxy has ended, so once this copy of the pipe is closed, the history reads the end, sends the
 # last batch and ends. It gets 15 s (stop_limit + 15 < kill_timeout), and never changes how this ends.
 end_history() {
+  # `proxy wake` ends when its pipe does; it holds nothing to save.
+  if [[ -n $wake_fd ]]; then exec {wake_fd}>&-; fi
   [[ -n $history_fd ]] || return 0
   exec {history_fd}>&-
   local limit=$((SECONDS + 15))

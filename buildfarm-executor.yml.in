@@ -25,6 +25,9 @@ worker:
   executeStageWidth: @EXECUTE_WIDTH@
   inputFetchStageWidth: @INPUT_FETCH_WIDTH@
   reportResultStageWidth: 4
+  # On TERM (its idle stop, a deploy), finish what it has in hand first; start-executor.sh gives it
+  # 100 s in all.
+  gracefulShutdownSeconds: 90
   # No CAS of its own for others: the main worker has the authoritative cache.
   capabilities:
     cas: false
