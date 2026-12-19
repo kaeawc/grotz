@@ -19,6 +19,18 @@ cc_test(
     srcs = ["isolation_test.cc"],
 )
 
+# A path that climbs above its top-level directory stays in the action's directory (#44), as
+# include_str!("../../../docs/x.md") does from crates/a/src.
+genrule(
+    name = "climb",
+    srcs = [
+        "climb/docs/x.md",
+        "climb/src/inner/a.txt",
+    ],
+    outs = ["climbed"],
+    cmd = "cat climb/src/inner/../../docs/x.md climb/src/inner/a.txt > $@",
+)
+
 # Links to what only the action could read while it ran. All must arrive.
 tree(
     name = "private_tree",
