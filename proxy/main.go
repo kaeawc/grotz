@@ -4,6 +4,8 @@
 //	proxy listen COMMAND...   open the public port, then run COMMAND cut off from the network
 //	proxy serve               check keys and forward calls; exits with 0 when nobody is building
 //	proxy history             send records of calls from standard input to DATABASE_URL (history.go)
+//	proxy wake                wake the executors named on standard input (scale.go)
+//	proxy awake               on an executor: answer wake requests, exit 0 when idle (scale.go)
 package main
 
 import (
@@ -50,10 +52,14 @@ func main() {
 		err = serve()
 	case len(os.Args) == 2 && os.Args[1] == "history":
 		err = history()
+	case len(os.Args) == 2 && os.Args[1] == "wake":
+		err = wake()
+	case len(os.Args) == 2 && os.Args[1] == "awake":
+		err = awake()
 	case len(os.Args) == 4 && os.Args[1] == "forward":
 		err = forward(os.Args[2], os.Args[3])
 	default:
-		err = errors.New("usage: proxy listen COMMAND... | proxy serve | proxy history | proxy forward LISTEN TARGET")
+		err = errors.New("usage: proxy listen COMMAND... | proxy serve | proxy history | proxy wake | proxy awake | proxy forward LISTEN TARGET")
 	}
 	if err != nil {
 		log.Fatal(err)
@@ -88,8 +94,18 @@ func listen(command []string) error {
 	}
 	// Before the port loses close-on-exec below, so that the history doesn't get it too.
 	environment := os.Environ()
+	var pipes []*os.File
 	if os.Getenv("DATABASE_URL") != "" {
-		environment = startHistory(environment)
+		environment = startHistory(environment, &pipes)
+	}
+	if names := os.Getenv(executorsEnv); len(executorNames(names)) > 0 {
+		environment = startWake(environment, names, &pipes)
+	}
+	// Only now that both children run, so that neither holds the other's pipe.
+	for _, pipe := range pipes {
+		if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, pipe.Fd(), syscall.F_SETFD, 0); errno != 0 {
+			return os.NewSyscallError("fcntl", errno)
+		}
 	}
 	fd := file.Fd()
 	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, fd, syscall.F_SETFD, 0); errno != 0 {
@@ -127,9 +143,9 @@ func listen(command []string) error {
 
 // startHistory starts `proxy history` here, where Neon can be reached, as its own user and with nothing of
 // this environment but the database's address. It returns the command's environment: without that
-// address, and with the pipe's other end as HISTORY_FD and the child as HISTORY_PID. If it can't
+// address, and with the pipe's other end as HISTORY_FD and the child as HISTORY_PID, which it adds to pipes. If it can't
 // start, there is no history, and builds go on.
-func startHistory(environment []string) []string {
+func startHistory(environment []string, pipes *[]*os.File) []string {
 	var kept, child []string
 	for _, v := range environment {
 		name, _, _ := strings.Cut(v, "=")
@@ -164,13 +180,10 @@ func startHistory(environment []string) []string {
 		write.Close()
 		return kept
 	}
-	wfd := write.Fd()
-	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, wfd, syscall.F_SETFD, 0); errno != 0 {
-		log.Printf("history: %v", os.NewSyscallError("fcntl", errno))
-		write.Close() // it reads the end and stops
-		return kept
-	}
-	return append(kept, "HISTORY_FD="+strconv.Itoa(int(wfd)), "HISTORY_PID="+strconv.Itoa(cmd.Process.Pid))
+	// Still close-on-exec, so that a child started after this one doesn't hold it: listen clears
+	// that last (inherit).
+	*pipes = append(*pipes, write)
+	return append(kept, "HISTORY_FD="+strconv.Itoa(int(write.Fd())), "HISTORY_PID="+strconv.Itoa(cmd.Process.Pid))
 }
 
 func serve() error {
@@ -205,6 +218,15 @@ func serve() error {
 				rec.close()
 				os.Exit(0)
 			}()
+		}
+	}
+
+	// Executors to wake when actions queue (scale.go), with each repository's gaps between builds
+	// (idle.go).
+	seen := newBuilds()
+	if v := os.Getenv(wakeFdEnv); v != "" {
+		if wfd, err := strconv.Atoi(v); err == nil {
+			go scale(context.Background(), len(executorNames(os.Getenv(executorsEnv))), seen, os.NewFile(uintptr(wfd), "wake"))
 		}
 	}
 
@@ -261,6 +283,12 @@ func serve() error {
 			lastUsed.Store(time.Now().UnixNano())
 			active.Add(-1)
 		}()
+		if strings.HasSuffix(r.URL.Path, executePathSuffix) {
+			repo := repoOf(cleanClient(lastValue(r.Header, clientHeader)))
+			id := decodeMetadata(r.Header.Get(metadataHeader)).Invocation
+			seen.start(repo, id, time.Now())
+			defer func() { seen.end(repo, id, time.Now()) }()
+		}
 		switch r.URL.Path {
 		case "/metrics":
 			forwardMetrics(w, r, serverMetrics)

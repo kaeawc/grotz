@@ -280,6 +280,25 @@ unless `MAIN_IMAGE_ID` matches its own image id, since actions don't name the co
 runs its worker outside the network namespace (it must reach this machine), but each action still runs
 in the sandbox's own namespaces, which have no network. `test/executor-role.sh` runs both roles locally.
 
+Executors wake on demand. Name them on the main machine, in waking order, as
+`EXECUTORS=<executor app>.flycast,...`. Every 2 seconds the main machine's proxy reads Buildfarm's queue;
+once actions have waited 10 seconds it wakes the first executor, after each further 30 seconds of
+queueing one more, and it asks again each minute while they queue. It can't reach the executors from its
+network namespace, so `proxy wake`, a process outside it that holds only the key and the names, sends each
+a POST to `http://<app>.flycast:8080/wake` with the key. Fly's proxy starts a stopped machine when that
+arrives (`[[services]]` in `fly-executor.toml.in`), so no Fly API token is on a machine that runs actions.
+An executor takes a wake request only with the key (`GROTZ_KEY`, the main machine's), but Fly starts the
+machine for any connection from the organization's private network, so a machine without the key can
+make it run for its idle wait, never longer. It stops itself in order once no action has fetched inputs,
+run or written outputs for a while. The while is learned for each repository: the main
+machine sees each repository's builds (`x-grotz-client` and Bazel's invocation id) and the gaps between
+them, and each wake asks for the 75th percentile of the last 20 gaps plus a minute, for the
+repositories building at that moment. Builds that usually come more than 15 minutes apart get the
+least, 1 minute, because waking again costs a few seconds and waiting costs the machine's hour. A
+repository with fewer than 3 gaps, or calls without the header, get `EXECUTOR_IDLE_MINUTES` (5). The executor app needs a private
+flycast address (`fly ips allocate-v6 --private`) and no public one. The main machine stays awake while a
+build runs, since Bazel's calls are open, and keeps executing actions itself.
+
 ## Against BuildBuddy
 
 - No results pages and no CI runner. Leave out the `--bes_*` flags.

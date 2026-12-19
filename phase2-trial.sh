@@ -29,6 +29,12 @@ create() {
     echo "$app" > "$state/app"
     fly apps create "$app" --org personal > /dev/null
   fi
+  # The main machine's key: the executor answers its wake requests only with it (proxy/scale.go).
+  printf 'GROTZ_KEY=%s\n' "$(main_key)" | fly secrets import --stage --app "$app" > /dev/null
+  # A private flycast address, and no public one: the main machine wakes it there.
+  if [[ $(fly ips list --app "$app" --json | jq 'map(select(.Type == "private_v6")) | length') -eq 0 ]]; then
+    fly ips allocate-v6 --private --app "$app" > /dev/null
+  fi
   # The executor's volume (fly-executor.toml.in). A machine made before it had none: replace it.
   if [[ $(fly volumes list --app "$app" --json | jq 'map(select(.name == "executor_data")) | length') -eq 0 ]]; then
     fly machine list --app "$app" --json | jq -r '.[].id' | while read -r old; do
@@ -84,7 +90,7 @@ PY
   [[ -n $address ]] || die "the executor has no private address"
   echo "$address" > "$state/executor-ip"
   fly machine update "$machine" --app "$(main_app)" --yes \
-    --env "PRIVATE_PORTS=8980,8981,6379" --env "PRIVATE_ALLOW=$address" > /dev/null
+    --env "PRIVATE_PORTS=8980,8981,6379" --env "PRIVATE_ALLOW=$address" --env "EXECUTORS=$app.flycast" > /dev/null
   # A deploy leaves a stopped executor stopped, and one that started before the link opened may
   # have given up: start it now that the main machine lets it in.
   local executor
@@ -101,7 +107,7 @@ destroy() {
     rm -f "$state/app"
   fi
   fly machine update "$(main_machine)" --app "$(main_app)" --yes \
-    --env "PRIVATE_PORTS=" --env "PRIVATE_ALLOW=" > /dev/null || true
+    --env "PRIVATE_PORTS=" --env "PRIVATE_ALLOW=" --env "EXECUTORS=" > /dev/null || true
   echo "executor removed; the private link is closed"
 }
 

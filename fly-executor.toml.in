@@ -15,6 +15,9 @@ kill_timeout = 120
   MAIN_HOST = "REPLACED_BY_THE_DEPLOY_SCRIPT"
   EXECUTOR_NAME = "REPLACED_BY_THE_DEPLOY_SCRIPT"
   MAIN_IMAGE_ID = "REPLACED_BY_THE_DEPLOY_SCRIPT"
+  # Minutes with nothing to do before the machine stops itself (proxy/scale.go). The main machine
+  # wakes it again through the service below when actions queue.
+  EXECUTOR_IDLE_MINUTES = "5"
   # The read-through cache's limit, in bytes; the volume must hold it and 4 GB more for actions.
   CACHE_BYTES = "32212254720"
 
@@ -31,3 +34,17 @@ kill_timeout = 120
 
 [[restart]]
   policy = "never"
+
+# The main machine wakes this one with a key-checked POST to http://<app>.flycast:8080/wake. Fly's
+# proxy starts the stopped machine when it arrives; the machine stops itself when idle, never Fly.
+# Only on the private flycast address: allocate it with `fly ips allocate-v6 --private`, and no
+# public address.
+[[services]]
+  internal_port = 8080
+  protocol = "tcp"
+  auto_start_machines = true
+  auto_stop_machines = "off"
+  min_machines_running = 0
+
+  [[services.ports]]
+    port = 8080
