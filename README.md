@@ -3,7 +3,7 @@
 [Buildfarm](https://github.com/buildfarm/buildfarm), a remote cache and remote execution for Bazel,
 on one [Fly.io](https://fly.io) machine that sleeps when nobody builds. For one person's projects.
 
-One image holds Valkey (Buildfarm's Redis), the Buildfarm server, one worker (Ubuntu 24.04, GCC 13, git) and a small proxy.
+One image holds Valkey (Buildfarm's Redis), the Buildfarm server, one worker (Ubuntu 24.04, GCC 13, git, curl) and a small proxy.
 Buildfarm can't check who is connecting, so the proxy does: every call needs a key. The machine stops
 after 10 minutes without a call that has it, and the next call starts it again. The cache is on a
 volume and stays.

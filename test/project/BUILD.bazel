@@ -19,6 +19,13 @@ cc_test(
     srcs = ["isolation_test.cc"],
 )
 
+# Programs that actions may run: the image installs them (#43).
+genrule(
+    name = "tools",
+    outs = ["tools_versions"],
+    cmd = "git --version > $@ && curl --version >> $@",
+)
+
 # Links to what only the action could read while it ran. All must arrive.
 tree(
     name = "private_tree",

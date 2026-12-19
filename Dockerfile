@@ -16,9 +16,9 @@ FROM valkey/valkey:9.2.2-trixie@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff
 
 # Ubuntu 24.04 with GCC 13, JDK 21 and the worker. Actions use what is installed here.
 FROM bazelbuild/buildfarm-worker:2.18.1@sha256:185f7db23442ef7744a4f0f46aa666741a3be346edc8b7b64aa4e7091234d6e5
-# For tests that run git. The snapshot pins it: Ubuntu's package list as it was at that moment.
+# For tests that run git or curl. The snapshot pins them: Ubuntu's package list as it was at that moment.
 RUN apt-get update --snapshot 20261212T000000Z \
-  && apt-get install --snapshot 20261212T000000Z --yes --no-install-recommends git \
+  && apt-get install --snapshot 20261212T000000Z --yes --no-install-recommends curl git \
   && rm -rf /var/lib/apt/lists/*
 # Fixed numbers: the files on the volume outlive the image.
 RUN useradd --uid 2001 --user-group --no-create-home --shell /usr/sbin/nologin redis \
