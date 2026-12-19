@@ -31,6 +31,12 @@ worker:
     execution: true
   dequeueMatchSettings:
     allowUnmatched: true
+  # Only each external repository is linked into an action's directory as a whole directory of the
+  # cache. Buildfarm's default links every top-level input directory too, and then `..` in
+  # `crates/a/src/../../../docs` climbs out of `crates`' link into the cache (#44). Sources are hard
+  # links in real directories instead.
+  linkedInputDirectories:
+    - "^external/[^/]+$"
   storages:
     # A read-through cache of what this executor fetched, in front of the main worker's CAS.
     - type: FILESYSTEM
